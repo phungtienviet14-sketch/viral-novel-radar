@@ -254,3 +254,13 @@ def test_ideas_prompt_includes_video_title():
         return '{"novels": []}'
     extract_ideas("youtube:v", "không nhắc tên", llm, title="[End] Cửu Thiên Kiếm Pháp")
     assert "[End] Cửu Thiên Kiếm Pháp" in prompts[0]
+
+
+def test_cli_prints_vietnamese_when_output_is_redirected_on_windows():
+    """Chạy theo lịch trên Windows thì stdout là file cp1252: in tiếng Việt từng làm lệnh sập."""
+    import os, subprocess, sys
+    from pathlib import Path
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONPATH": str(Path(__file__).parents[1] / "src")}
+    r = subprocess.run([sys.executable, "-m", "vnradar.cli", "--help"], env=env, capture_output=True, timeout=60)
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")[-500:]
+    assert "duyệt" in r.stdout.decode("utf-8")

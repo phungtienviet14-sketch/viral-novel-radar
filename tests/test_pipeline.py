@@ -135,3 +135,21 @@ def test_duplicate_draft_rejected():
     assert q.propose("reply", "v", "t", "c1") and q.propose("reply", "v", "t", "c1") is None
     with pytest.raises(ValueError):
         q.propose("video", "v", "t")
+
+
+def test_story_without_a_stated_name_is_kept_once_for_review():
+    reply = json.dumps({"novels": [{"title_vi": None, "title_zh_guess": None, "genre": "mạt thế",
+                                    "premise": "Cô gái tích trữ vật tư trước tận thế.", "confidence": 0.6}]})
+    ideas = extract_ideas("youtube:n", "x" * 7000, lambda p: reply)          # 3 đoạn, mỗi đoạn một mục không tên
+    assert [(i.title_vi, i.genre) for i in ideas] == [(None, "mạt thế")]
+
+
+def test_nameless_item_is_dropped_when_the_video_names_a_story():
+    reply = json.dumps({"novels": [{"title_vi": None, "premise": "p"}, {"title_vi": "Tiên Nghịch", "premise": "q"}]})
+    assert [i.title_vi for i in extract_ideas("k", "text", lambda p: reply)] == ["Tiên Nghịch"]
+
+
+def test_very_long_transcript_also_reads_the_ending():
+    from vnradar.ideas.extractor import chunk_text
+    chunks = chunk_text("a" * 50_000 + "KET THUC TRUYEN", max_chunks=4)
+    assert len(chunks) == 4 and chunks[-1].endswith("KET THUC TRUYEN") and len(chunks[-1]) == 3000

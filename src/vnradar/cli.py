@@ -1,6 +1,7 @@
 from __future__ import annotations
 from pathlib import Path
 import shutil
+import sys
 import typer
 from .comment.moderation import DraftQueue
 from .config import Settings, load_env
@@ -18,6 +19,11 @@ import json
 from .models import SourceMatch
 from .source.hanviet import HanVietIndex, Readings, dump_rows, evaluate, load_rows, title_key, translate_titles
 from .store import Store
+
+# Windows: khi stdout bị chuyển vào file/pipe, Python dùng cp1252 và sập lúc in tiếng Việt/chữ Hán.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 app = typer.Typer(pretty_exceptions_show_locals=False, help="viral-novel-radar: mọi bình luận/đăng bài mặc định chạy thử và chờ duyệt.")
 
