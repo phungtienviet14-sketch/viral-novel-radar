@@ -194,6 +194,8 @@ def decide(cands: list[Candidate], accept: float = 0.85, margin: float = 0.15, m
 PICK_PROMPT = (
     "Dưới đây là tên một truyện (tiếng Việt) kèm tóm tắt, và danh sách truyện Trung CÓ THẬT trong danh mục. "
     "Chọn truyện gốc nếu CHẮC CHẮN cùng một truyện; nếu không chắc hoặc không có, trả null. "
+    'Truyện đồng nhân / ngoại truyện / hậu truyện ăn theo (tên trong danh sách có thêm phần đuôi hay đầu mà tên Việt '
+    'không có, ví dụ tên gốc cộng "之...") KHÔNG phải truyện gốc: trả null. '
     'KHÔNG tự nghĩ ra tên khác. Trả JSON {{"choice": <số thứ tự hoặc null>}}.\n\n'
     "Tên Việt: {title}\nTóm tắt: {premise}\n\nDanh sách:\n{items}"
 )
