@@ -7,7 +7,7 @@ Thiết kế: [docs/PLAN.md](docs/PLAN.md). Thiết kế tổng thể 3 hệ th�
 ## Nguyên tắc
 - **Chỉ lấy ý tưởng từ video của người khác, không đăng lại.** Video riêng dựng từ `NovelIdea`; transcript người khác không vào lời nhắc, có cổng kiểm độ giống và bị xóa sau 7 ngày.
 - **Mọi thứ đăng ra ngoài mặc định chạy thử (dry-run) và chờ duyệt.** Hạn mức ngày và công tắc dừng nằm trong SQLite.
-- **Không tự dịch.** Radar chỉ ghi file đề xuất vào `outbox`; dịch do người bật tay ở `truyen-dich-viet`. API kết nối `/v1` thuộc repo đó, không làm ở đây.
+- **Không tự dịch.** Radar chỉ ghi đề xuất (`outbox` hoặc `handoff --jsonl`); web dịch đưa vào hàng chờ duyệt `/admin/proposals`, dịch do người bật tay ở `truyen-dich-viet`. Xem `docs/NOI-VOI-WEB-DICH.md`.
 - **Không chi tiền:** YouTube Data API và yt-dlp miễn phí; DeepSeek chỉ khi cần (luật chạy trước).
 
 ```
@@ -28,7 +28,7 @@ src/vnradar/
 ```
 pip install -e .[dev] && pytest
 cp .env.example .env
-vnradar discover | extract | ideas | match | handoff | queue | approve <id> | stop | resume
+vnradar discover | extract | ideas | match | handoff [--jsonl F] | links | queue | approve <id> | stop | resume
 ```
 `discover` mặc định chỉ lấy video 30 ngày gần đây (`--days`), ngưỡng viral 100 view/giờ (`--min-vph`; video truyện chữ thường đạt 100–900). `ideas --max-chunks N` giới hạn số lượt gọi DeepSeek mỗi video.
 `yt-dlp` cần cài riêng cho bước `extract`. Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
