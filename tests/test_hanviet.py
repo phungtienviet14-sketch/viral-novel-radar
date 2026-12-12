@@ -149,6 +149,12 @@ def test_translate_titles_skips_bad_batches_and_never_overwrites():
     assert [r.title_vi for r in translate_titles(rows, lambda p: "rác")] == ["", "", "Đã có"]
 
 
+def test_translate_titles_rejects_echoed_chinese_and_retries_it_later():
+    rows = [Row("甲", "s", "u1"), Row("乙", "s", "u2", title_vi="乙")]     # "乙": bản dịch hỏng từ lần trước
+    echoed = translate_titles(rows, lambda p: json.dumps({"titles": ["甲", "B"]}))
+    assert [r.title_vi for r in echoed] == ["", "B"]
+
+
 def test_evaluate_counts_right_wrong_review_and_absent():
     idx = HanVietIndex(ROWS, R)
     gold = [

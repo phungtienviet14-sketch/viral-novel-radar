@@ -194,6 +194,8 @@ def decide(cands: list[Candidate], accept: float = 0.85, margin: float = 0.15, m
 PICK_PROMPT = (
     "Dưới đây là tên một truyện (tiếng Việt) kèm tóm tắt, và danh sách truyện Trung CÓ THẬT trong danh mục. "
     "Chọn truyện gốc nếu CHẮC CHẮN cùng một truyện; nếu không chắc hoặc không có, trả null. "
+    'Truyện đồng nhân / ngoại truyện / hậu truyện ăn theo (tên trong danh sách có thêm phần đuôi hay đầu mà tên Việt '
+    'không có, ví dụ tên gốc cộng "之...") KHÔNG phải truyện gốc: trả null. '
     'KHÔNG tự nghĩ ra tên khác. Trả JSON {{"choice": <số thứ tự hoặc null>}}.\n\n'
     "Tên Việt: {title}\nTóm tắt: {premise}\n\nDanh sách:\n{items}"
 )
@@ -229,7 +231,8 @@ def find_source_hv(idea: NovelIdea, index: HanVietIndex, llm: Callable[[str], st
 
 TITLE_PROMPT = (
     "Dịch SÁT NGHĨA từng tên truyện tiếng Trung sau sang tiếng Việt (không phiên âm Hán Việt, không thêm bớt, "
-    'không giải thích). Trả JSON {{"titles": [...]}} đúng thứ tự, đúng {n} phần tử.\n\n{items}'
+    'không giải thích). Mỗi phần tử PHẢI viết bằng chữ tiếng Việt, tuyệt đối không chép lại chữ Hán. '
+    'Trả JSON {{"titles": [...]}} đúng thứ tự, đúng {n} phần tử.\n\n{items}'
 )
 
 
@@ -238,7 +241,7 @@ def translate_titles(rows: list[Row], llm: Callable[[str], str], batch: int = 40
     không phải đoán tên nên ít bịa. Lô nào trả sai số phần tử thì bỏ qua lô đó (không ghi nhầm hàng)."""
     out = list(rows)
     for i in range(0, len(rows), batch):
-        part = [r for r in rows[i:i + batch] if not r.title_vi]
+        part = [r for r in rows[i:i + batch] if not r.title_vi or _CJK.search(r.title_vi)]
         if not part:
             continue
         try:
@@ -247,7 +250,8 @@ def translate_titles(rows: list[Row], llm: Callable[[str], str], batch: int = 40
             continue
         if not isinstance(got, list) or len(got) != len(part) or not all(isinstance(t, str) for t in got):
             continue
-        by_url = {r.url: t.strip() for r, t in zip(part, got)}
+        # model đôi khi chép lại nguyên tên Trung (đã gặp cả một lô 40 tên): coi như chưa dịch để lần sau thử lại
+        by_url = {r.url: "" if _CJK.search(t) else t.strip() for r, t in zip(part, got)}
         out[i:i + batch] = [r._replace(title_vi=by_url.get(r.url, r.title_vi)) for r in out[i:i + batch]]
     return out
 
