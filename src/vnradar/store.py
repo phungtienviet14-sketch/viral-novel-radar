@@ -139,6 +139,12 @@ class Store:
         rows = self.db.execute("SELECT * FROM drafts WHERE status=? ORDER BY id", (status,)).fetchall()
         return [Draft(r["id"], r["kind"], r["video_key"], r["target_id"], r["text"], r["status"]) for r in rows]
 
+    def update_draft_text(self, draft_id: int, text: str) -> bool:
+        """Sửa nội dung bản nháp; chỉ khi còn 'pending' (đã duyệt/đăng rồi thì không đổi chữ sau lưng người duyệt)."""
+        cur = self.db.execute("UPDATE drafts SET text=? WHERE id=? AND status='pending'", (text, draft_id))
+        self.db.commit()
+        return cur.rowcount == 1
+
     def set_draft_status(self, draft_id: int, status: str, now: datetime | None = None) -> None:
         self.db.execute("UPDATE drafts SET status=?, decided_at=? WHERE id=?", (status, (now or utcnow()).isoformat(), draft_id))
         self.db.commit()

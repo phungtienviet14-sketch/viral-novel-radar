@@ -200,5 +200,17 @@ def resume():
     st.resume()
 
 
+@app.command()
+def web(port: int = typer.Option(8765, help="Cổng; chỉ nghe trên 127.0.0.1."),
+        host: str = typer.Option("127.0.0.1", help="Chỉ nhận loopback (trang chưa có đăng nhập).")):
+    """Trang quản lý cục bộ (tiếng Việt): duyệt ý tưởng, nháp, hạn mức, dừng khẩn cấp. Không đăng gì, không gọi API."""
+    from .web import serve
+    s, _ = _ctx()
+    try:
+        serve(s, host, port)
+    except ValueError as e:
+        raise typer.BadParameter(str(e))
+
+
 if __name__ == "__main__":
     app()
