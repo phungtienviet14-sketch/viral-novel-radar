@@ -1,0 +1,256 @@
+"""Các bước nối ra ngoài, dùng giả lập (không khóa API, không mạng)."""
+import json
+import subprocess
+from pathlib import Path
+
+import httpx
+import pytest
+
+from vnradar.comment.moderation import DraftQueue
+from vnradar.discover.manual import from_urls
+from vnradar.discover.youtube import YouTube
+from vnradar.extract.transcript import captions_extractor, vtt_to_text
+from vnradar.llm import deepseek_llm
+from vnradar.models import NovelIdea, Video
+from vnradar.publish.package import write_package
+from vnradar.publish.script import write_script
+from vnradar.publish.similarity import ngram_overlap
+from vnradar.quota import QuotaExceeded, QuotaGuard
+from vnradar.reply.compose import compose_reply
+from vnradar.reply.flow import Comment, plan_replies
+from vnradar.reply.intent import asks_novel_name
+from vnradar.reply.youtube_comments import fetch_comments
+from vnradar.store import Store
+
+
+def yt_transport(calls):
+    def handler(req: httpx.Request):
+        calls.append(req.url.path)
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200, json={"items": [{"id": {"videoId": "v1"}}]})
+        return httpx.Response(200, json={"items": [{"id": "v1", "snippet": {
+            "title": "Top truyện", "channelTitle": "C", "publishedAt": "2026-12-01T00:00:00Z"},
+            "statistics": {"viewCount": "90000", "likeCount": "5"}}]})
+    return httpx.MockTransport(handler)
+
+
+def test_youtube_search_parses_and_spends_quota():
+    calls, s = [], Store()
+    guard = QuotaGuard(s, "youtube_quota", 150)
+    yt = YouTube("k", httpx.Client(transport=yt_transport(calls)), guard)
+    [v] = yt.search("q")
+    assert v.video_id == "v1" and v.views == 90000 and v.published_at.year == 2026
+    assert s.used_today(("youtube_quota",)) == 101
+    with pytest.raises(QuotaExceeded):        # 101 + 100 > 150: chặn TRƯỚC khi gọi
+        yt.search("q")
+    assert len(calls) == 2
+
+
+def test_deepseek_client_shape_and_budget():
+    seen = {}
+    def handler(req):
+        seen["auth"], seen["body"] = req.headers["authorization"], json.loads(req.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"novels": []}'}}]})
+    s = Store(); llm = deepseek_llm("sk-x", httpx.Client(transport=httpx.MockTransport(handler)), guard=QuotaGuard(s, "llm_calls", 1))
+    assert llm("hi") == '{"novels": []}' and seen["auth"] == "Bearer sk-x"
+    assert seen["body"]["response_format"] == {"type": "json_object"} and seen["body"]["max_tokens"] == 700
+    with pytest.raises(QuotaExceeded):
+        llm("again")
+
+
+VTT = """WEBVTT
+Kind: captions
+Language: vi
+
+00:00:00.000 --> 00:00:02.000
+Hôm nay review <c>truyện</c>
+
+00:00:02.000 --> 00:00:04.000
+Hôm nay review truyện
+bộ này rất hay
+"""
+
+
+def test_vtt_to_text_dedupes_auto_caption_repeats():
+    assert vtt_to_text(VTT) == "Hôm nay review truyện bộ này rất hay"
+
+
+def test_captions_extractor_uses_ytdlp_and_rejects_foreign_urls():
+    ran = []
+    def runner(cmd, **kw):
+        ran.append(cmd)
+        out = Path(cmd[cmd.index("-o") + 1]).parent / "abc.vi.vtt"
+        out.write_text(VTT, encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0)
+    assert captions_extractor("https://www.youtube.com/watch?v=abc", runner).startswith("Hôm nay")
+    assert "--skip-download" in ran[0] and ran[0][-2:] == ["--", "https://www.youtube.com/watch?v=abc"]
+    assert captions_extractor("https://evil.example/x", runner) is None
+    assert captions_extractor("http://www.youtube.com/watch?v=abc", runner) is None
+    assert len(ran) == 1
+    assert captions_extractor("https://youtu.be/x", lambda *a, **k: subprocess.CompletedProcess(a, 1)) is None
+
+
+def test_tiktok_manual_urls():
+    [v] = from_urls(["https://www.tiktok.com/@user/video/7300000000000000000", "https://evil.com/video/1", ""])
+    assert v.platform == "tiktok" and v.video_id == "7300000000000000000"
+
+
+def test_intent_rules_accept_unaccented_and_reject_noise():
+    assert asks_novel_name("Truyện này tên gì vậy ad?") and asks_novel_name("cho xin link doc o dau")
+    assert not asks_novel_name("Hay quá, cảm ơn bạn")
+
+
+def idea(n=0):
+    return NovelIdea(video_key="youtube:v", idx=n, title_vi="Đấu Phá", genre="huyền huyễn", premise="Một thiếu niên lấy lại sức mạnh.")
+
+
+def test_reply_flow_guards():
+    s = Store(); q = DraftQueue(s); v = Video(platform="youtube", video_id="v", url="u")
+    cs = [Comment("c0", "Hay quá"), Comment("c1", "Cho mình xin tên truyện", reply_count=2), Comment("c2", "truyện này tên gì ad")]
+    assert plan_replies(q, v, [idea(), idea(1)], "https://n/1", cs, 50) == []      # video nhiều truyện: mơ hồ
+    assert plan_replies(q, v, [idea()], "https://n/1", cs, 5) == []                # chưa đủ chương dịch
+    [d] = plan_replies(q, v, [idea()], "https://n/1", cs, 50)
+    assert s.get_draft(d).target_id == "c2" and "https://n/1" in s.get_draft(d).text   # bỏ c1 vì đã có người trả lời
+    assert plan_replies(q, v, [idea()], "https://n/1", cs, 50) == []               # 1 trả lời mỗi video
+    s.stop("x")
+    assert plan_replies(q, Video(platform="youtube", video_id="w", url="u"), [idea()], "https://n/1", cs, 50) == []
+
+
+def test_reply_variants_are_stable():
+    assert compose_reply(idea(), "https://n/1", "c1") == compose_reply(idea(), "https://n/1", "c1")
+    assert len({compose_reply(idea(), "u", f"c{i}") for i in range(20)}) == 3
+
+
+def test_only_one_reply_posted_per_video():
+    s = Store(); q = DraftQueue(s, 5, False)
+    a = q.propose("reply", "yt:v", "t1", "c1"); b = q.propose("reply", "yt:v", "t2", "c2")
+    q.approve(a); q.approve(b)
+    assert q.post_approved(lambda d: None) == [a] and s.get_draft(b).status == "rejected"
+
+
+def test_fetch_comments_parses():
+    def handler(req):
+        return httpx.Response(200, json={"items": [{"snippet": {"totalReplyCount": 1, "topLevelComment": {
+            "id": "c1", "snippet": {"textDisplay": "tên gì"}}}}]})
+    [c] = fetch_comments("v", "k", httpx.Client(transport=httpx.MockTransport(handler)))
+    assert (c.id, c.text, c.reply_count) == ("c1", "tên gì", 1)
+
+
+def test_overlap_gate_and_script_retry(tmp_path):
+    ref = "hôm nay mình review bộ truyện này rất hay các bạn nhớ theo dõi kênh nhé"
+    assert ngram_overlap(ref, ref) == 1.0 and ngram_overlap("hoàn toàn khác biệt nội dung viết riêng", ref) == 0.0
+    outputs = iter([ref, "Một thiếu niên mất sức mạnh, bị coi thường, rồi trở lại đỉnh cao. Đọc tại web."])
+    r = write_script(idea(), lambda p: next(outputs), reference=ref)
+    assert not r.needs_review and r.overlap == 0.0
+    r = write_script(idea(), lambda p: ref, reference=ref)
+    assert r.needs_review
+    assert write_package(tmp_path, idea(), r, "https://n/1", translated_chapters=3) is None   # chưa đủ chương
+    d = write_package(tmp_path, idea(), r, "https://n/1", translated_chapters=30)
+    assert json.loads((d / "meta.json").read_text(encoding="utf-8"))["status"] == "needs_review"
+
+
+def test_script_prompt_never_contains_transcript():
+    prompts = []
+    write_script(idea(), lambda p: prompts.append(p) or "kịch bản riêng", reference="LỜI-CỦA-NGƯỜI-KHÁC " * 10)
+    assert all("LỜI-CỦA-NGƯỜI-KHÁC" not in p for p in prompts)
+
+
+def test_asr_downloads_audio_only_and_transcribes(tmp_path):
+    from vnradar.extract.transcript import asr_extractor
+    ran = []
+    def runner(cmd, **kw):
+        ran.append(cmd)
+        (Path(cmd[cmd.index("-o") + 1]).parent / "audio.mp3").write_bytes(b"x")
+        return subprocess.CompletedProcess(cmd, 0)
+    assert asr_extractor("https://youtu.be/abc", runner, lambda p: "xin chào") == "xin chào"
+    assert "-x" in ran[0] and "duration<900" in ran[0]
+    assert asr_extractor("https://evil.example/a", runner, lambda p: "x") is None
+    def no_lib(p): raise ImportError("faster_whisper")
+    assert asr_extractor("https://youtu.be/abc", runner, no_lib) is None      # chưa cài [asr]: bỏ qua, không sập
+    assert asr_extractor("https://youtu.be/abc", lambda c, **k: subprocess.CompletedProcess(c, 1), lambda p: "x") is None
+
+
+class SilentTTS:
+    """TTS giả: ghi 3 giây im lặng bằng ffmpeg thật."""
+    def synthesize(self, text, out_wav):
+        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono", "-t", "3", str(out_wav)],
+                       check=True, capture_output=True)
+
+
+def test_ass_timing_proportional_and_escaped():
+    from vnradar.publish.render import build_ass, split_sentences
+    sents = split_sentences("Câu một. Câu hai dài hơn nhiều! {lạ}")
+    assert len(sents) == 3
+    ass = build_ass(sents, 6.0)
+    assert ass.count("Dialogue:") == 3 and "{lạ}" not in ass and "0:00:06.00" in ass
+
+
+@pytest.mark.skipif(__import__("shutil").which("ffmpeg") is None, reason="cần ffmpeg")
+def test_render_video_real_ffmpeg(tmp_path):
+    from vnradar.publish.render import render_video
+    out = render_video("Mở đầu hấp dẫn. Điểm một. Mời bạn đọc ở web.", SilentTTS(), tmp_path / "v.mp4")
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out)],
+                           capture_output=True, text=True, check=True).stdout
+    assert "1080,1920" in probe
+
+
+@pytest.mark.parametrize("call", [
+    lambda http: YouTube("BI-MAT", http).search("q"),
+    lambda http: fetch_comments("v1", "BI-MAT", http),
+])
+def test_youtube_api_key_never_appears_in_url_or_error(call):
+    seen = []
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(403, json={})
+    with pytest.raises(httpx.HTTPStatusError) as err:
+        call(httpx.Client(transport=httpx.MockTransport(handler)))
+    assert seen[0].headers["x-goog-api-key"] == "BI-MAT"
+    assert "BI-MAT" not in str(seen[0].url) and "BI-MAT" not in str(err.value)
+
+
+def test_render_video_quotes_windows_path_for_ffmpeg_filter(tmp_path):
+    from vnradar.publish.render import render_video
+    cmds = []
+    def runner(cmd, **kw):
+        cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="3.0\n")
+    class NoTTS:
+        def synthesize(self, text, out_wav): pass
+    render_video("Một câu.", NoTTS(), tmp_path / "v.mp4", runner=runner)
+    arg = cmds[-1][cmds[-1].index("-vf") + 1]
+    escaped = str(tmp_path / "v.ass").replace("\\", "/").replace(":", "\\:")
+    assert arg == f"ass='{escaped}'"
+
+
+@pytest.mark.parametrize("days,expected", [(30, True), (0, False)])
+def test_youtube_search_limits_to_recent_vietnamese_videos(days, expected):
+    seen = []
+    def handler(req):
+        seen.append(req.url.params)
+        return httpx.Response(200, json={"items": []})
+    YouTube("k", httpx.Client(transport=httpx.MockTransport(handler)), max_age_days=days).search("q")
+    assert seen[0]["relevanceLanguage"] == "vi" and seen[0]["regionCode"] == "VN"
+    assert ("publishedAfter" in seen[0]) is expected
+
+
+def test_captions_survive_ytdlp_error_and_prefer_language_order():
+    def runner(cmd, **kw):
+        folder = Path(cmd[cmd.index("-o") + 1]).parent
+        langs = cmd[cmd.index("--sub-langs") + 1].split(",")
+        if "vi" not in langs:
+            for lang, word in (("en", "hello"), ("zh", "nihao")):
+                (folder / f"abc.{lang}.vtt").write_text(f"WEBVTT\n\n{word}\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 1)      # 429 ở một ngôn ngữ khác
+    assert captions_extractor("https://www.youtube.com/watch?v=abc", runner) == "nihao"
+    assert captions_extractor("https://www.youtube.com/watch?v=abc", runner, langs="en,zh") == "hello"
+
+
+def test_ideas_prompt_includes_video_title():
+    from vnradar.ideas.extractor import extract_ideas
+    prompts = []
+    def llm(prompt):
+        prompts.append(prompt)
+        return '{"novels": []}'
+    extract_ideas("youtube:v", "không nhắc tên", llm, title="[End] Cửu Thiên Kiếm Pháp")
+    assert "[End] Cửu Thiên Kiếm Pháp" in prompts[0]

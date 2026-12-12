@@ -1,11 +1,104 @@
+from __future__ import annotations
+from pathlib import Path
+import shutil
 import typer
-app = typer.Typer(help="viral-novel-radar")
+from .comment.moderation import DraftQueue
+from .config import Settings, load_env
+from .discover.manual import from_urls
+from .discover.youtube import YouTube
+from .extract.transcript import asr_extractor, captions_extractor
+from .llm import deepseek_llm
+from .pipeline import step_discover, step_extract, step_handoff, step_ideas, step_match
+from .quota import QuotaGuard
+from .source.finder import CatalogIndex
+from .store import Store
+
+app = typer.Typer(pretty_exceptions_show_locals=False, help="viral-novel-radar: mọi bình luận/đăng bài mặc định chạy thử và chờ duyệt.")
+
+
+def _ctx() -> tuple[Settings, Store]:
+    load_env()
+    s = Settings.from_env()
+    return s, Store(s.db)
 
 
 @app.command()
-def discover(query: str = "review truyện chữ", limit: int = 20):
-    """Tìm video viral (cần YOUTUBE_API_KEY)."""
-    typer.echo(f"TODO: nối YouTube.search('{query}', {limit}) với Store")
+def discover(query: str = "review truyện chữ", limit: int = 20,
+             days: int = typer.Option(30, help="Chỉ lấy video đăng trong N ngày (0 = mọi thời kỳ)."),
+             min_vph: float = typer.Option(500, help="Ngưỡng viral: view mỗi giờ.")):
+    """Quét YouTube (cần YOUTUBE_API_KEY; tốn ~101 đơn vị quota)."""
+    s, st = _ctx()
+    if not s.youtube_key:
+        raise typer.BadParameter("thiếu YOUTUBE_API_KEY")
+    yt = YouTube(s.youtube_key, quota=QuotaGuard(st, "youtube_quota", s.youtube_daily_quota),
+                 max_age_days=days)
+    typer.echo(f"video mới: {step_discover(st, yt, query, limit, min_views_per_hour=min_vph)}")
+
+
+@app.command("add-urls")
+def add_urls(file: Path):
+    """TikTok: nạp danh sách URL dán tay (mỗi dòng một URL)."""
+    _, st = _ctx()
+    typer.echo(f"video mới: {sum(st.upsert(v) for v in from_urls(file.read_text(encoding='utf-8').splitlines()))}")
+
+
+@app.command()
+def extract():
+    """Lấy phụ đề (yt-dlp); không có thì ASR nếu đã cài faster-whisper."""
+    _, st = _ctx()
+    if not shutil.which("yt-dlp"):
+        raise typer.BadParameter("không thấy yt-dlp trên PATH (kích hoạt venv hoặc pip install yt-dlp)")
+    typer.echo(f"đã lấy text: {step_extract(st, [captions_extractor, asr_extractor])}")
+
+
+@app.command()
+def ideas(use_llm: bool = typer.Option(True, help="Tắt để chỉ dùng luật, 0 đồng."),
+          max_chunks: int = typer.Option(4, help="Số đoạn transcript (3000 ký tự) gửi DeepSeek cho mỗi video.")):
+    """Rút ý tưởng: luật trước, DeepSeek sau (cần DEEPSEEK_API_KEY)."""
+    s, st = _ctx()
+    llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls)) if use_llm and s.deepseek_key else None
+    typer.echo(f"ý tưởng: {step_ideas(st, llm, max_chunks)}")
+
+
+@app.command()
+def match():
+    """Tra truyện gốc trong danh mục JSONL (VNR_CATALOG)."""
+    s, st = _ctx()
+    typer.echo(f"khớp: {step_match(st, CatalogIndex.from_jsonl(Path(s.catalog)))}")
+
+
+@app.command()
+def handoff():
+    """Ghi đề xuất vào outbox. Không dịch."""
+    s, st = _ctx()
+    typer.echo(f"đề xuất: {step_handoff(st, Path(s.outbox))}")
+
+
+@app.command()
+def queue():
+    """Liệt kê bản nháp chờ duyệt."""
+    _, st = _ctx()
+    for d in st.drafts("pending"):
+        typer.echo(f"#{d.id} [{d.kind}] {d.video_key}: {d.text}")
+
+
+@app.command()
+def approve(draft_id: int):
+    s, st = _ctx()
+    typer.echo("đã duyệt" if DraftQueue(st, s.comment_daily_limit, s.comment_dry_run).approve(draft_id) else "không duyệt được")
+
+
+@app.command()
+def stop(reason: str = "thủ công"):
+    """Công tắc dừng khẩn cấp."""
+    _, st = _ctx()
+    st.stop(reason)
+
+
+@app.command()
+def resume():
+    _, st = _ctx()
+    st.resume()
 
 
 if __name__ == "__main__":

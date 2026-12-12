@@ -1,0 +1,39 @@
+from __future__ import annotations
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def load_env(path: str = ".env") -> None:
+    """Đọc .env đơn giản (KEY=VALUE); biến môi trường có sẵn được ưu tiên."""
+    p = Path(path)
+    if not p.exists():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+@dataclass
+class Settings:
+    deepseek_key: str
+    youtube_key: str
+    db: str
+    comment_daily_limit: int
+    comment_dry_run: bool
+    youtube_daily_quota: int
+    llm_daily_calls: int
+    outbox: str
+    catalog: str
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        e = os.environ.get
+        return cls(deepseek_key=e("DEEPSEEK_API_KEY", ""), youtube_key=e("YOUTUBE_API_KEY", ""),
+                   db=e("VNR_DB", "data/vnr.db"), comment_daily_limit=int(e("VNR_COMMENT_DAILY_LIMIT", "5")),
+                   comment_dry_run=e("VNR_COMMENT_DRY_RUN", "1") != "0",
+                   youtube_daily_quota=int(e("VNR_YOUTUBE_DAILY_QUOTA", "9000")),
+                   llm_daily_calls=int(e("VNR_LLM_DAILY_CALLS", "200")),
+                   outbox=e("VNR_OUTBOX", "data/outbox"), catalog=e("VNR_CATALOG", "data/catalog.jsonl"))
