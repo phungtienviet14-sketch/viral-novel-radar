@@ -13,10 +13,11 @@ from .source.finder import SourceIndex, find_source
 from .store import Store, utcnow
 
 
-def step_discover(store: Store, d: Discoverer, query: str, limit: int = 20, only_viral: bool = True) -> int:
+def step_discover(store: Store, d: Discoverer, query: str, limit: int = 20, only_viral: bool = True,
+                  min_views_per_hour: float = 500) -> int:
     new = 0
     for v in d.search(query, limit):
-        if only_viral and not is_viral(v):
+        if only_viral and not is_viral(v, min_views_per_hour):
             continue
         new += store.upsert(v)
     return new
@@ -33,10 +34,10 @@ def step_extract(store: Store, extractors: list[Extractor], now: datetime | None
     return n
 
 
-def step_ideas(store: Store, llm: Callable[[str], str] | None) -> int:
+def step_ideas(store: Store, llm: Callable[[str], str] | None, max_chunks: int = 4) -> int:
     n = 0
     for v in store.by_stage(Stage.TEXT_EXTRACTED):
-        ideas = extract_ideas(v.key, v.transcript, llm)
+        ideas = extract_ideas(v.key, v.transcript, llm, max_chunks, title=v.title)
         store.replace_ideas(v.key, ideas)
         v.stage = Stage.IDEA_EXTRACTED if ideas else Stage.REJECTED
         store.save(v)

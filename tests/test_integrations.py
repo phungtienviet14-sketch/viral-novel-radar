@@ -192,3 +192,65 @@ def test_render_video_real_ffmpeg(tmp_path):
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out)],
                            capture_output=True, text=True, check=True).stdout
     assert "1080,1920" in probe
+
+
+@pytest.mark.parametrize("call", [
+    lambda http: YouTube("BI-MAT", http).search("q"),
+    lambda http: fetch_comments("v1", "BI-MAT", http),
+])
+def test_youtube_api_key_never_appears_in_url_or_error(call):
+    seen = []
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(403, json={})
+    with pytest.raises(httpx.HTTPStatusError) as err:
+        call(httpx.Client(transport=httpx.MockTransport(handler)))
+    assert seen[0].headers["x-goog-api-key"] == "BI-MAT"
+    assert "BI-MAT" not in str(seen[0].url) and "BI-MAT" not in str(err.value)
+
+
+def test_render_video_quotes_windows_path_for_ffmpeg_filter(tmp_path):
+    from vnradar.publish.render import render_video
+    cmds = []
+    def runner(cmd, **kw):
+        cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="3.0\n")
+    class NoTTS:
+        def synthesize(self, text, out_wav): pass
+    render_video("Một câu.", NoTTS(), tmp_path / "v.mp4", runner=runner)
+    arg = cmds[-1][cmds[-1].index("-vf") + 1]
+    escaped = str(tmp_path / "v.ass").replace("\\", "/").replace(":", "\\:")
+    assert arg == f"ass='{escaped}'"
+
+
+@pytest.mark.parametrize("days,expected", [(30, True), (0, False)])
+def test_youtube_search_limits_to_recent_vietnamese_videos(days, expected):
+    seen = []
+    def handler(req):
+        seen.append(req.url.params)
+        return httpx.Response(200, json={"items": []})
+    YouTube("k", httpx.Client(transport=httpx.MockTransport(handler)), max_age_days=days).search("q")
+    assert seen[0]["relevanceLanguage"] == "vi" and seen[0]["regionCode"] == "VN"
+    assert ("publishedAfter" in seen[0]) is expected
+
+
+def test_captions_survive_ytdlp_error_and_prefer_language_order():
+    def runner(cmd, **kw):
+        folder = Path(cmd[cmd.index("-o") + 1]).parent
+        langs = cmd[cmd.index("--sub-langs") + 1].split(",")
+        if "vi" not in langs:
+            for lang, word in (("en", "hello"), ("zh", "nihao")):
+                (folder / f"abc.{lang}.vtt").write_text(f"WEBVTT\n\n{word}\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 1)      # 429 ở một ngôn ngữ khác
+    assert captions_extractor("https://www.youtube.com/watch?v=abc", runner) == "nihao"
+    assert captions_extractor("https://www.youtube.com/watch?v=abc", runner, langs="en,zh") == "hello"
+
+
+def test_ideas_prompt_includes_video_title():
+    from vnradar.ideas.extractor import extract_ideas
+    prompts = []
+    def llm(prompt):
+        prompts.append(prompt)
+        return '{"novels": []}'
+    extract_ideas("youtube:v", "không nhắc tên", llm, title="[End] Cửu Thiên Kiếm Pháp")
+    assert "[End] Cửu Thiên Kiếm Pháp" in prompts[0]
