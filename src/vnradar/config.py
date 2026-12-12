@@ -27,6 +27,7 @@ class Settings:
     llm_daily_calls: int
     outbox: str
     catalog: str
+    unihan: str = "data/Unihan_Readings.txt"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -36,4 +37,5 @@ class Settings:
                    comment_dry_run=e("VNR_COMMENT_DRY_RUN", "1") != "0",
                    youtube_daily_quota=int(e("VNR_YOUTUBE_DAILY_QUOTA", "9000")),
                    llm_daily_calls=int(e("VNR_LLM_DAILY_CALLS", "200")),
-                   outbox=e("VNR_OUTBOX", "data/outbox"), catalog=e("VNR_CATALOG", "data/catalog.jsonl"))
+                   outbox=e("VNR_OUTBOX", "data/outbox"), catalog=e("VNR_CATALOG", "data/catalog.jsonl"),
+                   unihan=e("VNR_UNIHAN", "data/Unihan_Readings.txt"))

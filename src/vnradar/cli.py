@@ -11,6 +11,7 @@ from .llm import deepseek_llm
 from .pipeline import step_discover, step_extract, step_handoff, step_ideas, step_match
 from .quota import QuotaGuard
 from .source.finder import CatalogIndex
+from .source.hanviet import HanVietIndex, Readings, load_rows
 from .store import Store
 
 app = typer.Typer(pretty_exceptions_show_locals=False, help="viral-novel-radar: mọi bình luận/đăng bài mặc định chạy thử và chờ duyệt.")
@@ -61,10 +62,15 @@ def ideas(use_llm: bool = typer.Option(True, help="Tắt để chỉ dùng luậ
 
 
 @app.command()
-def match():
-    """Tra truyện gốc trong danh mục JSONL (VNR_CATALOG)."""
+def match(use_llm: bool = typer.Option(False, help="Cho DeepSeek CHỌN trong ≤5 ứng viên khi Hán Việt chưa đủ chắc (vài xu).")):
+    """Tra truyện gốc trong danh mục JSONL (VNR_CATALOG); có file Unihan (VNR_UNIHAN) thì tra Hán Việt ngược trước."""
     s, st = _ctx()
-    typer.echo(f"khớp: {step_match(st, CatalogIndex.from_jsonl(Path(s.catalog)))}")
+    cat, hv = Path(s.catalog), None
+    uni = Path(s.unihan)
+    if uni.exists():
+        hv = HanVietIndex(load_rows(cat), Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt")))
+    llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls)) if use_llm and s.deepseek_key else None
+    typer.echo(f"khớp: {step_match(st, CatalogIndex.from_jsonl(cat), hv=hv, llm=llm)}")
 
 
 @app.command()

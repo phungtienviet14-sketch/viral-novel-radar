@@ -10,6 +10,7 @@ from .handoff.translator import enqueue_proposal
 from .ideas.extractor import extract_ideas
 from .models import Stage
 from .source.finder import SourceIndex, find_source
+from .source.hanviet import HanVietIndex, find_source_hv
 from .store import Store, utcnow
 
 
@@ -45,12 +46,14 @@ def step_ideas(store: Store, llm: Callable[[str], str] | None, max_chunks: int =
     return n
 
 
-def step_match(store: Store, index: SourceIndex, min_score: float = 0.6) -> int:
+def step_match(store: Store, index: SourceIndex, min_score: float = 0.6, hv: HanVietIndex | None = None,
+               llm: Callable[[str], str] | None = None) -> int:
     n = 0
     for v in store.by_stage(Stage.IDEA_EXTRACTED):
         hit = False
         for idea in store.ideas_of(v.key):
-            m = find_source(idea, index, min_score)
+            # Hán Việt ngược trước (xác định, 0 đồng), tên Trung do LLM đoán chỉ là phương án sau
+            m = (find_source_hv(idea, hv, llm) if hv else None) or find_source(idea, index, min_score)
             if m:
                 store.save_match(m)
                 hit = True

@@ -53,3 +53,4 @@ class SourceMatch(BaseModel):
     source_site: str
     source_url: str
     score: float = Field(0.0, ge=0, le=1)
+    method: str = "name"      # name: khớp tên Trung đoán; hanviet / hanviet+llm: tra Hán Việt ngược trong danh mục
