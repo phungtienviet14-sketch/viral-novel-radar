@@ -221,3 +221,14 @@ def test_render_video_quotes_windows_path_for_ffmpeg_filter(tmp_path):
     arg = cmds[-1][cmds[-1].index("-vf") + 1]
     escaped = str(tmp_path / "v.ass").replace("\\", "/").replace(":", "\\:")
     assert arg == f"ass='{escaped}'"
+
+
+@pytest.mark.parametrize("days,expected", [(30, True), (0, False)])
+def test_youtube_search_limits_to_recent_vietnamese_videos(days, expected):
+    seen = []
+    def handler(req):
+        seen.append(req.url.params)
+        return httpx.Response(200, json={"items": []})
+    YouTube("k", httpx.Client(transport=httpx.MockTransport(handler)), max_age_days=days).search("q")
+    assert seen[0]["relevanceLanguage"] == "vi" and seen[0]["regionCode"] == "VN"
+    assert ("publishedAfter" in seen[0]) is expected

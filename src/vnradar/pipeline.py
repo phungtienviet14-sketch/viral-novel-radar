@@ -13,10 +13,11 @@ from .source.finder import SourceIndex, find_source
 from .store import Store, utcnow
 
 
-def step_discover(store: Store, d: Discoverer, query: str, limit: int = 20, only_viral: bool = True) -> int:
+def step_discover(store: Store, d: Discoverer, query: str, limit: int = 20, only_viral: bool = True,
+                  min_views_per_hour: float = 500) -> int:
     new = 0
     for v in d.search(query, limit):
-        if only_viral and not is_viral(v):
+        if only_viral and not is_viral(v, min_views_per_hour):
             continue
         new += store.upsert(v)
     return new
