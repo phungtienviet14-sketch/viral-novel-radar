@@ -58,6 +58,33 @@ def captions_extractor(url: str, runner: Callable = subprocess.run, langs: str =
     return None
 
 
-def asr_extractor(url: str) -> Optional[str]:
-    """TODO: tải âm thanh + faster-whisper chạy local (cần cài thêm, chỉ khi video không có phụ đề)."""
-    return None
+def _faster_whisper_transcribe(audio: Path, model_size: str = "small") -> str:
+    from faster_whisper import WhisperModel      # phụ thuộc tùy chọn: pip install vnradar[asr]
+    model = WhisperModel(model_size, device="cpu", compute_type="int8")
+    segments, _ = model.transcribe(str(audio), vad_filter=True)
+    return " ".join(seg.text.strip() for seg in segments)
+
+
+def asr_extractor(url: str, runner: Callable = subprocess.run,
+                  transcribe: Callable[[Path], str] = _faster_whisper_transcribe, max_minutes: int = 15) -> Optional[str]:
+    """Chỉ dùng khi video không có phụ đề. Tải RIÊNG ÂM THANH bằng yt-dlp (bỏ video dài hơn max_minutes),
+    nhận dạng bằng faster-whisper chạy local trên PC (0 đồng). Âm thanh nằm trong thư mục tạm, xóa ngay sau khi xong."""
+    p = urlparse(url)
+    if p.scheme != "https" or p.hostname not in YOUTUBE_HOSTS:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = ["yt-dlp", "-x", "--audio-format", "mp3", "--match-filter", f"duration<{max_minutes * 60}",
+               "--no-playlist", "-o", str(Path(tmp) / "audio.%(ext)s"), "--", url]
+        try:
+            res = runner(cmd, capture_output=True, timeout=600, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if getattr(res, "returncode", 1) != 0:
+            return None
+        files = sorted(Path(tmp).glob("audio.*"))
+        if not files:
+            return None
+        try:
+            return transcribe(files[0]) or None
+        except ImportError:
+            return None

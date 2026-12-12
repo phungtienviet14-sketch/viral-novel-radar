@@ -153,3 +153,42 @@ def test_script_prompt_never_contains_transcript():
     prompts = []
     write_script(idea(), lambda p: prompts.append(p) or "kịch bản riêng", reference="LỜI-CỦA-NGƯỜI-KHÁC " * 10)
     assert all("LỜI-CỦA-NGƯỜI-KHÁC" not in p for p in prompts)
+
+
+def test_asr_downloads_audio_only_and_transcribes(tmp_path):
+    from vnradar.extract.transcript import asr_extractor
+    ran = []
+    def runner(cmd, **kw):
+        ran.append(cmd)
+        (Path(cmd[cmd.index("-o") + 1]).parent / "audio.mp3").write_bytes(b"x")
+        return subprocess.CompletedProcess(cmd, 0)
+    assert asr_extractor("https://youtu.be/abc", runner, lambda p: "xin chào") == "xin chào"
+    assert "-x" in ran[0] and "duration<900" in ran[0]
+    assert asr_extractor("https://evil.example/a", runner, lambda p: "x") is None
+    def no_lib(p): raise ImportError("faster_whisper")
+    assert asr_extractor("https://youtu.be/abc", runner, no_lib) is None      # chưa cài [asr]: bỏ qua, không sập
+    assert asr_extractor("https://youtu.be/abc", lambda c, **k: subprocess.CompletedProcess(c, 1), lambda p: "x") is None
+
+
+class SilentTTS:
+    """TTS giả: ghi 3 giây im lặng bằng ffmpeg thật."""
+    def synthesize(self, text, out_wav):
+        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono", "-t", "3", str(out_wav)],
+                       check=True, capture_output=True)
+
+
+def test_ass_timing_proportional_and_escaped():
+    from vnradar.publish.render import build_ass, split_sentences
+    sents = split_sentences("Câu một. Câu hai dài hơn nhiều! {lạ}")
+    assert len(sents) == 3
+    ass = build_ass(sents, 6.0)
+    assert ass.count("Dialogue:") == 3 and "{lạ}" not in ass and "0:00:06.00" in ass
+
+
+@pytest.mark.skipif(__import__("shutil").which("ffmpeg") is None, reason="cần ffmpeg")
+def test_render_video_real_ffmpeg(tmp_path):
+    from vnradar.publish.render import render_video
+    out = render_video("Mở đầu hấp dẫn. Điểm một. Mời bạn đọc ở web.", SilentTTS(), tmp_path / "v.mp4")
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out)],
+                           capture_output=True, text=True, check=True).stdout
+    assert "1080,1920" in probe

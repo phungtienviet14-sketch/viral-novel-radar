@@ -13,13 +13,13 @@ Thiết kế: [docs/PLAN.md](docs/PLAN.md). Thiết kế tổng thể 3 hệ th�
 ```
 src/vnradar/
   discover/  YouTube API (điểm viral = view/giờ), TikTok = dán danh sách URL
-  extract/   phụ đề qua yt-dlp (ASR TODO)
+  extract/   phụ đề qua yt-dlp; không có thì ASR faster-whisper local (pip install -e .[asr])
   ideas/     transcript -> nhiều NovelIdea (luật trước, DeepSeek sau, chia đoạn)
   source/    tra truyện gốc trong danh mục JSONL (cần tên Trung)
   handoff/   ghi đề xuất (tên file = sha256 của URL nguồn)
   comment/   hàng nháp bền, duyệt tay, hạn mức ngày, dry-run, dừng khẩn cấp
   reply/     nhận câu hỏi tên truyện, soạn trả lời; YouTube đọc qua API, TikTok làm tay
-  publish/   kịch bản + cổng độ giống + thư mục chờ đăng (dựng hình/TTS còn TODO)
+  publish/   kịch bản + cổng độ giống + thư mục chờ đăng + dựng video 9:16 bằng ffmpeg và TTS piper local (cần cài piper + ffmpeg)
   store.py   SQLite: videos, ideas, matches, drafts, rate_log, account_state
 ```
 
@@ -30,3 +30,5 @@ cp .env.example .env
 vnradar discover | extract | ideas | match | handoff | queue | approve <id> | stop | resume
 ```
 `yt-dlp` cần cài riêng cho bước `extract`. Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
+
+`.env` tự nạp từ thư mục đang chạy (không commit).
