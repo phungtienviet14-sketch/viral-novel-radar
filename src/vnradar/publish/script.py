@@ -7,9 +7,10 @@ from ..models import NovelIdea
 from .similarity import ngram_overlap
 
 PROMPT = (
-    "Viết kịch bản video dọc 30-60 giây (tiếng Việt) giới thiệu truyện chữ «{title}» ({genre}). "
+    "Viết lời đọc cho video dọc khoảng 45 giây (tiếng Việt, 100 đến 130 từ) giới thiệu truyện chữ «{title}» ({genre}). "
     "Tóm tắt: {premise}\nGồm: câu mở đầu hút người xem, 3 điểm hấp dẫn, KHÔNG lộ kết, "
-    "kết bằng một câu mời đọc ở trang web. Chỉ trả về lời đọc."
+    "kết bằng một câu mời đọc ở trang web. Chỉ dùng chi tiết có trong tóm tắt, không bịa thêm. "
+    "Câu ngắn, không emoji, không hashtag, không tiêu đề, không gạch đầu dòng. Chỉ trả về lời đọc."
 )
 
 

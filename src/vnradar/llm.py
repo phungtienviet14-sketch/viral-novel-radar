@@ -9,15 +9,18 @@ URL = "https://api.deepseek.com/chat/completions"
 
 
 def deepseek_llm(api_key: str, client: httpx.Client | None = None, model: str = "deepseek-chat",
-                 guard: QuotaGuard | None = None, max_tokens: int = 700) -> Callable[[str], str]:
+                 guard: QuotaGuard | None = None, max_tokens: int = 700,
+                 json_mode: bool = True) -> Callable[[str], str]:
     http = client or httpx.Client(timeout=60)
 
     def call(prompt: str) -> str:
         if guard:
             guard.spend(1)
-        r = http.post(URL, headers={"Authorization": f"Bearer {api_key}"}, json={
-            "model": model, "messages": [{"role": "user", "content": prompt}],
-            "response_format": {"type": "json_object"}, "max_tokens": max_tokens, "temperature": 0.2})
+        body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens,
+                "temperature": 0.2 if json_mode else 0.8}
+        if json_mode:       # chế độ JSON đòi chữ "json" trong lời nhắc; viết kịch bản thì phải tắt
+            body["response_format"] = {"type": "json_object"}
+        r = http.post(URL, headers={"Authorization": f"Bearer {api_key}"}, json=body)
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"]
 
