@@ -175,3 +175,15 @@ def step_handoff(store: Store, outbox: Path) -> int:
         v.stage = Stage.HANDED_OFF
         store.save(v)
     return n
+
+
+def match_states(store: Store, library) -> list[tuple[str, SourceMatch, object]]:
+    """[(idea_key, match, LibraryState)] cho mọi ý tưởng đã khớp truyện gốc."""
+    out = []
+    for stage in (Stage.SOURCE_MATCHED, Stage.HANDED_OFF):
+        for v in store.by_stage(stage):
+            for idea in store.ideas_of(v.key):
+                m = store.match_of(idea.key)
+                if m:
+                    out.append((idea.key, m, library.state(m.source_url)))
+    return out

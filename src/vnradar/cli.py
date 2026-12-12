@@ -8,10 +8,12 @@ from .discover.manual import from_urls
 from .discover.youtube import YouTube
 from .extract.transcript import asr_extractor, captions_extractor
 from .llm import deepseek_llm
-from .pipeline import (catalog_sig, dismiss, resolve_manual, step_discover, step_extract, step_handoff, step_ideas,
+from .pipeline import (catalog_sig, dismiss, resolve_manual, step_discover, step_extract, match_states, step_handoff, step_ideas,
                        step_match, unmatched_stats)
 from .quota import QuotaGuard
 from .source.finder import CatalogIndex
+from .source.library import Library
+from .handoff.translator import proposal_rows, write_proposals_jsonl
 import json
 from .models import SourceMatch
 from .source.hanviet import HanVietIndex, Readings, dump_rows, evaluate, load_rows, title_key, translate_titles
@@ -149,10 +151,26 @@ def index_titles(out: Path = typer.Option(Path("data/catalog.titles.jsonl")), ba
 
 
 @app.command()
-def handoff():
-    """Ghi đề xuất vào outbox. Không dịch."""
+def handoff(jsonl: Path = typer.Option(None, help="Ghi thêm một file JSONL cho `python -m scripts.import_proposals` của truyen-dich-viet.")):
+    """Ghi đề xuất vào outbox (và --jsonl cho hàng chờ duyệt của web dịch). Không dịch."""
     s, st = _ctx()
     typer.echo(f"đề xuất: {step_handoff(st, Path(s.outbox))}")
+    if jsonl:
+        cat = Path(s.catalog)
+        rows = load_rows(cat) if cat.exists() else []
+        n = write_proposals_jsonl(proposal_rows(st, rows, Library(rows)), jsonl)
+        typer.echo(f"{n} truyện chưa có trong thư viện web dịch -> {jsonl}")
+
+
+@app.command()
+def links(min_chapters: int = 20):
+    """Truyện đã khớp nằm ở đâu trong web dịch: đã dịch (kèm link), đã nạp chưa dịch, hay chưa có (sẽ đề xuất)."""
+    s, st = _ctx()
+    lib = Library.from_jsonl(Path(s.catalog))
+    for k, m, state in match_states(st, lib):
+        link, n = state.link_for_reply(min_chapters)
+        note = f"{state.state} {n} chương {link or state.web_url}".strip()
+        typer.echo(f"{k}: {m.title_zh} -> {note}")
 
 
 @app.command()
@@ -180,6 +198,18 @@ def stop(reason: str = "thủ công"):
 def resume():
     _, st = _ctx()
     st.resume()
+
+
+@app.command()
+def web(port: int = typer.Option(8765, help="Cổng; chỉ nghe trên 127.0.0.1."),
+        host: str = typer.Option("127.0.0.1", help="Chỉ nhận loopback (trang chưa có đăng nhập).")):
+    """Trang quản lý cục bộ (tiếng Việt): duyệt ý tưởng, nháp, hạn mức, dừng khẩn cấp. Không đăng gì, không gọi API."""
+    from .web import serve
+    s, _ = _ctx()
+    try:
+        serve(s, host, port)
+    except ValueError as e:
+        raise typer.BadParameter(str(e))
 
 
 if __name__ == "__main__":

@@ -73,6 +73,11 @@ class Row(NamedTuple):
     author: str = ""
     blurb: str = ""
     title_vi: str = ""      # tên dịch nghĩa, dịch MỘT LẦN ngoại tuyến từ tên Trung có thật (xem translate_titles)
+    # Do `python -m scripts.export_catalog` của truyen-dich-viet ghi; có novel_id nghĩa là truyện đã nằm trong thư viện web dịch.
+    novel_id: int = 0
+    total_chapters: int = 0
+    translated_chapters: int = 0
+    web_url: str = ""
 
 
 def load_rows(path: Path) -> list[Row]:
@@ -80,7 +85,9 @@ def load_rows(path: Path) -> list[Row]:
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             d = json.loads(line)
-            rows.append(Row(d["title_zh"], d["site"], d["url"], d.get("author", ""), d.get("blurb", ""), d.get("title_vi", "")))
+            rows.append(Row(d["title_zh"], d["site"], d["url"], d.get("author", ""), d.get("blurb", ""), d.get("title_vi", ""),
+                            int(d.get("novel_id") or 0), int(d.get("total_chapters") or 0),
+                            int(d.get("translated_chapters") or 0), d.get("web_url") or ""))
     return rows
 
 
