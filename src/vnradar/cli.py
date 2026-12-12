@@ -1,5 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
+import shutil
 import typer
 from .comment.moderation import DraftQueue
 from .config import Settings, load_env
@@ -43,8 +44,10 @@ def add_urls(file: Path):
 
 @app.command()
 def extract():
-    """Lấy phụ đề (yt-dlp). Chưa có ASR."""
+    """Lấy phụ đề (yt-dlp); không có thì ASR nếu đã cài faster-whisper."""
     _, st = _ctx()
+    if not shutil.which("yt-dlp"):
+        raise typer.BadParameter("không thấy yt-dlp trên PATH (kích hoạt venv hoặc pip install yt-dlp)")
     typer.echo(f"đã lấy text: {step_extract(st, [captions_extractor, asr_extractor])}")
 
 

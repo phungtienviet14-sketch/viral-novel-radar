@@ -38,23 +38,28 @@ def vtt_to_text(vtt: str) -> str:
 
 
 def captions_extractor(url: str, runner: Callable = subprocess.run, langs: str = "vi,zh-Hans,zh,en") -> Optional[str]:
-    """yt-dlp --skip-download --write-auto-subs. Chỉ nhận URL YouTube https (không đưa URL lạ vào subprocess)."""
+    """yt-dlp --skip-download --write-auto-subs. Chỉ nhận URL YouTube https (không đưa URL lạ vào subprocess).
+    Xin ngôn ngữ ưu tiên trước, không có mới xin phần còn lại: xin cả lô dễ bị YouTube trả 429 ở bản dịch máy."""
     p = urlparse(url)
     if p.scheme != "https" or p.hostname not in YOUTUBE_HOSTS:
         return None
-    with tempfile.TemporaryDirectory() as tmp:
-        cmd = ["yt-dlp", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", langs,
-               "--sub-format", "vtt", "-o", str(Path(tmp) / "%(id)s"), "--", url]
-        try:
-            res = runner(cmd, capture_output=True, timeout=120, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if getattr(res, "returncode", 1) != 0:
-            return None
-        for f in sorted(Path(tmp).glob("*.vtt")):
-            text = vtt_to_text(f.read_text(encoding="utf-8", errors="replace"))
-            if text:
-                return text
+    order = langs.split(",")
+    for batch in (order[:1], order[1:]):
+        if not batch:
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = ["yt-dlp", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", ",".join(batch),
+                   "--sub-format", "vtt", "-o", str(Path(tmp) / "%(id)s"), "--", url]
+            try:
+                runner(cmd, capture_output=True, timeout=120, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            # Không xét mã thoát: một ngôn ngữ lỗi vẫn để lại file của ngôn ngữ đã tải được.
+            for lang in batch:
+                for f in sorted(Path(tmp).glob(f"*.{lang}.vtt")):
+                    text = vtt_to_text(f.read_text(encoding="utf-8", errors="replace"))
+                    if text:
+                        return text
     return None
 
 

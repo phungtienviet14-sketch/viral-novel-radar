@@ -232,3 +232,15 @@ def test_youtube_search_limits_to_recent_vietnamese_videos(days, expected):
     YouTube("k", httpx.Client(transport=httpx.MockTransport(handler)), max_age_days=days).search("q")
     assert seen[0]["relevanceLanguage"] == "vi" and seen[0]["regionCode"] == "VN"
     assert ("publishedAfter" in seen[0]) is expected
+
+
+def test_captions_survive_ytdlp_error_and_prefer_language_order():
+    def runner(cmd, **kw):
+        folder = Path(cmd[cmd.index("-o") + 1]).parent
+        langs = cmd[cmd.index("--sub-langs") + 1].split(",")
+        if "vi" not in langs:
+            for lang, word in (("en", "hello"), ("zh", "nihao")):
+                (folder / f"abc.{lang}.vtt").write_text(f"WEBVTT\n\n{word}\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 1)      # 429 ở một ngôn ngữ khác
+    assert captions_extractor("https://www.youtube.com/watch?v=abc", runner) == "nihao"
+    assert captions_extractor("https://www.youtube.com/watch?v=abc", runner, langs="en,zh") == "hello"
