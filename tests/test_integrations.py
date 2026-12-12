@@ -192,3 +192,32 @@ def test_render_video_real_ffmpeg(tmp_path):
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out)],
                            capture_output=True, text=True, check=True).stdout
     assert "1080,1920" in probe
+
+
+@pytest.mark.parametrize("call", [
+    lambda http: YouTube("BI-MAT", http).search("q"),
+    lambda http: fetch_comments("v1", "BI-MAT", http),
+])
+def test_youtube_api_key_never_appears_in_url_or_error(call):
+    seen = []
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(403, json={})
+    with pytest.raises(httpx.HTTPStatusError) as err:
+        call(httpx.Client(transport=httpx.MockTransport(handler)))
+    assert seen[0].headers["x-goog-api-key"] == "BI-MAT"
+    assert "BI-MAT" not in str(seen[0].url) and "BI-MAT" not in str(err.value)
+
+
+def test_render_video_quotes_windows_path_for_ffmpeg_filter(tmp_path):
+    from vnradar.publish.render import render_video
+    cmds = []
+    def runner(cmd, **kw):
+        cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="3.0\n")
+    class NoTTS:
+        def synthesize(self, text, out_wav): pass
+    render_video("Một câu.", NoTTS(), tmp_path / "v.mp4", runner=runner)
+    arg = cmds[-1][cmds[-1].index("-vf") + 1]
+    escaped = str(tmp_path / "v.ass").replace("\\", "/").replace(":", "\\:")
+    assert arg == f"ass='{escaped}'"

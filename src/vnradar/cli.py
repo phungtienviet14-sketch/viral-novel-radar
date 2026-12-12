@@ -12,7 +12,7 @@ from .quota import QuotaGuard
 from .source.finder import CatalogIndex
 from .store import Store
 
-app = typer.Typer(help="viral-novel-radar: mọi bình luận/đăng bài mặc định chạy thử và chờ duyệt.")
+app = typer.Typer(pretty_exceptions_show_locals=False, help="viral-novel-radar: mọi bình luận/đăng bài mặc định chạy thử và chờ duyệt.")
 
 
 def _ctx() -> tuple[Settings, Store]:

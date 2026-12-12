@@ -13,7 +13,8 @@ def fetch_comments(video_id: str, api_key: str, client: httpx.Client | None = No
         quota.spend(1)
     http = client or httpx.Client(timeout=20)
     r = http.get(API, params={"part": "snippet", "videoId": video_id, "order": "time",
-                              "maxResults": min(max_results, 100), "textFormat": "plainText", "key": api_key})
+                              "maxResults": min(max_results, 100), "textFormat": "plainText"},
+                 headers={"X-Goog-Api-Key": api_key})   # không đặt khóa trên URL (lỗi httpx in URL)
     r.raise_for_status()
     out = []
     for it in r.json().get("items", []):

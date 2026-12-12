@@ -62,9 +62,9 @@ def render_video(script: str, tts: TTS, out_mp4: Path, runner: Callable = subpro
     tts.synthesize(script, wav)
     dur = audio_duration(wav, runner)
     ass.write_text(build_ass(split_sentences(script), dur), encoding="utf-8")
-    # đường dẫn trong bộ lọc ffmpeg cần thoát dấu : và \
-    ass_arg = str(ass).replace("\\", "/").replace(":", "\\:")
+    # Đường dẫn trong bộ lọc ffmpeg qua hai tầng thoát: bọc trong nháy cho tầng filtergraph, thoát : cho tầng tùy chọn.
+    ass_arg = str(ass).replace("\\", "/").replace(":", "\\:").replace("'", "'\\\\\\''")
     runner(["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={background}:s=1080x1920:d={dur:.2f}", "-i", str(wav),
-            "-vf", f"ass={ass_arg}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(out_mp4)],
+            "-vf", f"ass='{ass_arg}'", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(out_mp4)],
            check=True, capture_output=True, timeout=600)
     return out_mp4
