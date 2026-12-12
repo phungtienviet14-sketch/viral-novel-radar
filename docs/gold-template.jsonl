@@ -1,0 +1,2 @@
+{"title_vi": "Phàm Nhân Tu Tiên", "author_vi": "Vong Ngữ", "characters_vi": ["Hàn Lập"], "expected_url": "https://www.piaotia.com/bookinfo/0/0000.html", "note": "VÍ DỤ GIẢ: thay bằng truyện thật trong video; expected_url phải là URL có trong catalog.jsonl"}
+{"title_vi": "Kẻ Săn Hầm Ngục Cấp S", "expected_url": null, "note": "VÍ DỤ GIẢ: truyện Hàn/chưa có trong danh mục => null, hệ thống phải từ chối"}

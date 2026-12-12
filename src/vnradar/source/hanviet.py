@@ -31,6 +31,11 @@ def tokens(s: str) -> list[str]:
     return _WORD.findall(fold(s))
 
 
+def title_key(title_vi: str) -> str:
+    """Khóa bí danh: tên Việt bỏ dấu, chữ thường, một dấu cách (\"Phàm Nhân Tu Tiên\" == \"pham nhan tu tien!\")."""
+    return " ".join(tokens(title_vi))
+
+
 class Readings:
     """Chữ Hán -> tập âm Hán Việt (đã bỏ dấu)."""
 
@@ -67,6 +72,7 @@ class Row(NamedTuple):
     url: str
     author: str = ""
     blurb: str = ""
+    title_vi: str = ""      # tên dịch nghĩa, dịch MỘT LẦN ngoại tuyến từ tên Trung có thật (xem translate_titles)
 
 
 def load_rows(path: Path) -> list[Row]:
@@ -74,8 +80,15 @@ def load_rows(path: Path) -> list[Row]:
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             d = json.loads(line)
-            rows.append(Row(d["title_zh"], d["site"], d["url"], d.get("author", ""), d.get("blurb", "")))
+            rows.append(Row(d["title_zh"], d["site"], d["url"], d.get("author", ""), d.get("blurb", ""), d.get("title_vi", "")))
     return rows
+
+
+def dump_rows(rows: list[Row], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r._asdict(), ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    tmp.replace(path)
 
 
 def align_score(vi_tokens: list[str], zh: str, readings: Readings) -> tuple[float, int]:
@@ -94,42 +107,79 @@ def align_score(vi_tokens: list[str], zh: str, readings: Readings) -> tuple[floa
     return 2 * lcs / (len(vi_tokens) + len(chars)), lcs
 
 
+def name_in_text(name_tokens: list[str], text: str, readings: Readings) -> bool:
+    """Tên nhân vật (phiên âm Hán Việt, >=2 âm tiết) có xuất hiện trong văn bản Trung không: tìm đoạn chữ Hán liên
+    tiếp cùng độ dài mà MỖI chữ có âm đúng thứ tự. Tên nhân vật luôn được phiên âm kể cả khi tên truyện bị đổi."""
+    n = len(name_tokens)
+    if n < 2:
+        return False
+    for run in re.findall(r"[一-鿿㐀-䶿]+", text):
+        for i in range(len(run) - n + 1):
+            if all(t in readings.of(run[i + k]) for k, t in enumerate(name_tokens)):
+                return True
+    return False
+
+
+def dice(a: list[str], b: list[str]) -> float:
+    sa, sb = set(a), set(b)
+    return 2 * len(sa & sb) / (len(sa) + len(sb)) if sa and sb else 0.0
+
+
+# Điểm cộng chưa hiệu chỉnh (cần bộ đáp án, xem evaluate): tác giả trùng, mỗi tên nhân vật trùng (tối đa 2)
+W_AUTHOR, W_CHAR = 0.2, 0.15
+MT_CAP = 0.9        # tên dịch nghĩa kém tin hơn phiên âm trùng khít
+
+
 @dataclass
 class Candidate:
     row: Row
-    score: float
+    score: float                 # tổng điểm dùng để xếp hạng (có thể > 1)
     matched: int
     author_hit: bool = False
+    title_score: float = 0.0     # riêng phần tên truyện
+    char_hits: int = 0
 
 
 class HanVietIndex:
     def __init__(self, rows: list[Row], readings: Readings):
         self.rows, self.readings = rows, readings
 
-    def candidates(self, title_vi: str, author_vi: str = "", top: int = 5, floor: float = 0.5) -> list[Candidate]:
-        vt = tokens(title_vi)
-        at = tokens(author_vi)
+    def candidates(self, title_vi: str, author_vi: str = "", characters_vi: tuple[str, ...] | list[str] = (),
+                   top: int = 5, floor: float = 0.5) -> list[Candidate]:
+        vt, at = tokens(title_vi), tokens(author_vi)
+        names = [t for t in (tokens(c) for c in characters_vi) if len(t) >= 2]
         out = []
         for r in self.rows:
-            score, n = align_score(vt, r.title_zh, self.readings)
+            ts, n = align_score(vt, r.title_zh, self.readings)
+            if r.title_vi:
+                mt = MT_CAP * dice(vt, tokens(r.title_vi))
+                if mt > ts:
+                    ts, n = mt, len(set(vt) & set(tokens(r.title_vi)))
             hit = bool(at and r.author and align_score(at, r.author, self.readings)[0] >= 0.8)
-            if hit:
-                score += 0.2                 # tác giả trùng: đủ để tách hai bản cùng tên
-            if score >= floor:
-                out.append(Candidate(r, round(score, 3), n, hit))
+            ch = sum(name_in_text(nm, r.blurb, self.readings) for nm in names[:4]) if r.blurb else 0
+            if ts < floor and not (hit and ch):
+                continue
+            score = ts + (W_AUTHOR if hit else 0.0) + W_CHAR * min(ch, 2)
+            out.append(Candidate(r, round(score, 3), n, hit, round(ts, 3), ch))
         out.sort(key=lambda c: (-c.score, c.row.title_zh))
         return out[:top]
 
 
 def decide(cands: list[Candidate], accept: float = 0.85, margin: float = 0.15, min_matched: int = 3) -> Candidate | None:
-    """Tự chấp nhận chỉ khi áp đảo: điểm cao, hơn hẳn ứng viên thứ hai (hoặc là bản trùng khít duy nhất), và khớp đủ nhiều chữ (tên 2 chữ quá dễ trùng,
-    trừ khi trùng cả tác giả). Còn lại để LLM chọn hoặc người duyệt."""
+    """Tự chấp nhận chỉ khi áp đảo: điểm cao, hơn hẳn ứng viên thứ hai (hoặc là bản trùng khít duy nhất), và khớp đủ
+    nhiều chữ (tên 2 chữ quá dễ trùng, trừ khi trùng cả tác giả). Hoặc có BẰNG CHỨNG ĐỘC LẬP: tên truyện khớp vừa phải
+    cộng trùng tác giả cộng trùng tên nhân vật. Còn lại để LLM chọn hoặc người duyệt."""
     if not cands:
         return None
     best = cands[0]
-    second = cands[1].score if len(cands) > 1 else 0.0
-    clear = best.score - second >= margin or (best.score >= 0.99 and second < 0.99)   # trùng khít duy nhất cũng đủ rõ
-    if best.score >= accept and clear and (best.matched >= min_matched or best.author_hit):
+    second = cands[1] if len(cands) > 1 else None
+    gap = best.score - (second.score if second else 0.0)
+    exact_unique = best.title_score >= 0.99 and (second is None or second.title_score < 0.99)
+    # điểm cộng của tác giả/nhân vật không được tự nâng một tên truyện yếu lên ngưỡng: tên phải khớp >= 0,8 riêng
+    if (best.score >= accept and best.title_score >= 0.8 and (gap >= margin or exact_unique)
+            and (best.matched >= min_matched or best.author_hit)):
+        return best
+    if best.author_hit and best.char_hits >= 1 and best.title_score >= 0.5 and gap >= 0.1:
         return best
     return None
 
@@ -160,7 +210,7 @@ def find_source_hv(idea: NovelIdea, index: HanVietIndex, llm: Callable[[str], st
                    author_vi: str = "") -> SourceMatch | None:
     if not idea.title_vi:
         return None
-    cands = index.candidates(idea.title_vi, author_vi)
+    cands = index.candidates(idea.title_vi, author_vi or idea.author_vi or "", idea.characters_vi)
     best, method = decide(cands), "hanviet"
     if best is None and llm and cands:
         best, method = pick_with_llm(idea, cands, llm), "hanviet+llm"
@@ -168,3 +218,51 @@ def find_source_hv(idea: NovelIdea, index: HanVietIndex, llm: Callable[[str], st
         return None
     return SourceMatch(idea_key=idea.key, title_zh=best.row.title_zh, source_site=best.row.site,
                        source_url=best.row.url, score=min(1.0, best.score), method=method)
+
+
+TITLE_PROMPT = (
+    "Dịch SÁT NGHĨA từng tên truyện tiếng Trung sau sang tiếng Việt (không phiên âm Hán Việt, không thêm bớt, "
+    'không giải thích). Trả JSON {{"titles": [...]}} đúng thứ tự, đúng {n} phần tử.\n\n{items}'
+)
+
+
+def translate_titles(rows: list[Row], llm: Callable[[str], str], batch: int = 40) -> list[Row]:
+    """Dịch nghĩa tên truyện MỘT LẦN cho cả danh mục (ngoại tuyến, thủ công, tốn vài xu). Đây là dịch một chuỗi có thật,
+    không phải đoán tên nên ít bịa. Lô nào trả sai số phần tử thì bỏ qua lô đó (không ghi nhầm hàng)."""
+    out = list(rows)
+    for i in range(0, len(rows), batch):
+        part = [r for r in rows[i:i + batch] if not r.title_vi]
+        if not part:
+            continue
+        try:
+            got = json.loads(llm(TITLE_PROMPT.format(n=len(part), items="\n".join(f"{k}. {r.title_zh}" for k, r in enumerate(part, 1)))))["titles"]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            continue
+        if not isinstance(got, list) or len(got) != len(part) or not all(isinstance(t, str) for t in got):
+            continue
+        by_url = {r.url: t.strip() for r, t in zip(part, got)}
+        out[i:i + batch] = [r._replace(title_vi=by_url.get(r.url, r.title_vi)) for r in out[i:i + batch]]
+    return out
+
+
+def evaluate(gold: list[dict], index: HanVietIndex) -> dict:
+    """Đo chất lượng trên bộ đáp án tự gán nhãn. Mỗi dòng: {"title_vi", "author_vi"?, "characters_vi"?, "expected_url"|null}.
+    expected_url null = truyện KHÔNG có trong danh mục (truyện Hàn, chưa nạp...): hệ thống phải từ chối."""
+    r = dict(n=len(gold), accepted_right=0, accepted_wrong=0, review_has_answer=0, missed=0, rejected_right=0,
+             accepted_but_absent=0)
+    for g in gold:
+        cands = index.candidates(g["title_vi"], g.get("author_vi", ""), g.get("characters_vi", ()))
+        pick, want = decide(cands), g.get("expected_url")
+        if want is None:
+            r["accepted_but_absent" if pick else "rejected_right"] += 1
+        elif pick:
+            r["accepted_right" if pick.row.url == want else "accepted_wrong"] += 1
+        elif any(c.row.url == want for c in cands):
+            r["review_has_answer"] += 1
+        else:
+            r["missed"] += 1
+    acc = r["accepted_right"] + r["accepted_wrong"] + r["accepted_but_absent"]
+    present = r["n"] - r["rejected_right"] - r["accepted_but_absent"]
+    r["precision"] = round(r["accepted_right"] / acc, 3) if acc else None
+    r["recall_auto"] = round(r["accepted_right"] / present, 3) if present else None
+    return r

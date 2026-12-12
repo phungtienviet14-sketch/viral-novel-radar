@@ -10,7 +10,7 @@ from ..models import NovelIdea
 PROMPT = (
     "Đây là một đoạn transcript video review truyện chữ. Liệt kê MỌI truyện được nhắc tới. "
     'Trả về JSON dạng {{"novels":[{{"title_vi":..., "title_zh_guess":..., "genre":..., '
-    '"premise":..., "confidence":...}}]}}. premise: tóm tắt cốt truyện bằng lời của bạn, tối đa 60 từ, '
+    '"premise":..., "confidence":..., "author_vi":..., "characters_vi":[...]}}]}}. author_vi, characters_vi: chỉ ghi nếu video NÓI RÕ tên tác giả / nhân vật chính (đúng cách đọc trong video), không thì null hoặc []. premise: tóm tắt cốt truyện bằng lời của bạn, tối đa 60 từ, '
     "không trích nguyên văn transcript. confidence từ 0 đến 1. Không nhắc tên truyện thì trả "
     '{{"novels":[]}}. Tiêu đề video thường chứa tên truyện: dùng nó làm gợi ý. Phim, game, đồ chơi '
     "không phải truyện chữ thì bỏ qua.\n\nTiêu đề video: {title}\n\nTranscript:\n{text}"
@@ -77,8 +77,12 @@ def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | N
     ideas = []
     for n, d in enumerate(found):
         try:
-            ideas.append(NovelIdea(video_key=video_key, idx=n, **{k: d[k] for k in
-                         ("title_vi", "title_zh_guess", "genre", "premise", "confidence") if k in d}))
+            kw = {k: d[k] for k in ("title_vi", "title_zh_guess", "genre", "premise", "confidence") if k in d}
+            if isinstance(d.get("author_vi"), str):
+                kw["author_vi"] = d["author_vi"].strip() or None
+            if isinstance(d.get("characters_vi"), list):
+                kw["characters_vi"] = [c.strip() for c in d["characters_vi"] if isinstance(c, str) and c.strip()][:6]
+            ideas.append(NovelIdea(video_key=video_key, idx=n, **kw))
         except ValueError:      # confidence ngoài [0,1] hoặc sai kiểu: bỏ ý tưởng đó, không làm sập cả lô
             continue
     for n, i in enumerate(ideas):

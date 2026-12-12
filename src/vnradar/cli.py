@@ -8,10 +8,13 @@ from .discover.manual import from_urls
 from .discover.youtube import YouTube
 from .extract.transcript import asr_extractor, captions_extractor
 from .llm import deepseek_llm
-from .pipeline import step_discover, step_extract, step_handoff, step_ideas, step_match
+from .pipeline import (catalog_sig, dismiss, resolve_manual, step_discover, step_extract, step_handoff, step_ideas,
+                       step_match, unmatched_stats)
 from .quota import QuotaGuard
 from .source.finder import CatalogIndex
-from .source.hanviet import HanVietIndex, Readings, load_rows
+import json
+from .models import SourceMatch
+from .source.hanviet import HanVietIndex, Readings, dump_rows, evaluate, load_rows, title_key, translate_titles
 from .store import Store
 
 app = typer.Typer(pretty_exceptions_show_locals=False, help="viral-novel-radar: mọi bình luận/đăng bài mặc định chạy thử và chờ duyệt.")
@@ -70,7 +73,79 @@ def match(use_llm: bool = typer.Option(False, help="Cho DeepSeek CHỌN trong �
     if uni.exists():
         hv = HanVietIndex(load_rows(cat), Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt")))
     llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls)) if use_llm and s.deepseek_key else None
-    typer.echo(f"khớp: {step_match(st, CatalogIndex.from_jsonl(cat), hv=hv, llm=llm)}")
+    idx = CatalogIndex.from_jsonl(cat)
+    typer.echo(f"khớp: {step_match(st, idx, hv=hv, llm=llm, sig=catalog_sig(idx.rows))}  (chưa khớp: `vnradar review`)")
+
+
+def _hv(s: Settings) -> HanVietIndex:
+    uni = Path(s.unihan)
+    if not uni.exists():
+        raise typer.BadParameter(f"thiếu {uni}: tải Unihan.zip từ unicode.org, giải nén Unihan_Readings.txt (và Unihan_Variants.txt)")
+    return HanVietIndex(load_rows(Path(s.catalog)), Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt")))
+
+
+@app.command()
+def review(top: int = 3):
+    """Hàng chờ duyệt: ý tưởng chưa tìm được truyện gốc, kèm lý do và ứng viên gần nhất. Xử lý bằng `resolve`/`alias`/`dismiss`."""
+    _, st = _ctx()
+    st_ = unmatched_stats(st)
+    typer.echo(f"ý tưởng {st_['ideas']}, đã khớp {st_['matched']}, chờ duyệt {st_['open']} (tỉ lệ {st_['unmatched_rate']}), "
+               f"theo lý do {st_['by_reason']}, đã loại {st_['dismissed']}")
+    for u in st.unmatched("open"):
+        typer.echo(f"{u.idea_key}: {u.title or '?'} [{u.reason}, thử {u.attempts} lần]")
+        for c in u.candidates[:top]:
+            typer.echo(f"    {c['score']:.2f} {c['title_zh']} / {c['author']} {c['url']}")
+
+
+@app.command()
+def resolve(idea_key: str, title_zh: str, url: str, site: str = "manual"):
+    """Nhập tay tên Trung + URL https cho ý tưởng chưa khớp (kể cả truyện chưa có trong danh mục)."""
+    _, st = _ctx()
+    try:
+        m = resolve_manual(st, idea_key, title_zh, url, site)
+    except (ValueError, KeyError) as e:
+        raise typer.BadParameter(str(e))
+    typer.echo(f"đã ghi: {idea_key} -> {m.title_zh} {m.source_url}")
+
+
+@app.command("dismiss")
+def dismiss_cmd(idea_key: str, note: str = ""):
+    """Loại ý tưởng (truyện Hàn/Nhật, không phải truyện chữ): không thử lại, không trả lời."""
+    _, st = _ctx()
+    dismiss(st, idea_key, note)
+    typer.echo("đã loại")
+
+
+@app.command()
+def alias(title_vi: str, url: str):
+    """Xác nhận tay: tên Việt này là truyện có URL này trong danh mục. Lần sau tra thẳng, không tốn LLM."""
+    s, st = _ctx()
+    row = next((r for r in load_rows(Path(s.catalog)) if r.url == url), None)
+    if not row:
+        raise typer.BadParameter("URL không có trong danh mục")
+    st.save_alias(title_key(title_vi), SourceMatch(idea_key="", title_zh=row.title_zh, source_site=row.site,
+                                                   source_url=row.url, score=1.0, method="alias"))
+    typer.echo(f"đã ghi: {title_vi} -> {row.title_zh}")
+
+
+@app.command("eval-match")
+def eval_match(gold: Path):
+    """Đo độ chính xác tra truyện gốc trên bộ đáp án JSONL (xem docs/gold-template.jsonl). 0 đồng."""
+    s, _ = _ctx()
+    typer.echo(json.dumps(evaluate([json.loads(x) for x in gold.read_text(encoding="utf-8").splitlines() if x.strip()], _hv(s)),
+                          ensure_ascii=False, indent=2))
+
+
+@app.command("index-titles")
+def index_titles(out: Path = typer.Option(Path("data/catalog.titles.jsonl")), batch: int = 40):
+    """Dịch nghĩa tên Trung của cả danh mục MỘT LẦN (DeepSeek, ~vài xu/1000 truyện; chạy tay). Ghi ra file mới."""
+    s, st = _ctx()
+    if not s.deepseek_key:
+        raise typer.BadParameter("cần DEEPSEEK_API_KEY")
+    llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls))
+    rows = translate_titles(load_rows(Path(s.catalog)), llm, batch)
+    dump_rows(rows, out)
+    typer.echo(f"đã dịch {sum(bool(r.title_vi) for r in rows)}/{len(rows)} tên -> {out} (đặt VNR_CATALOG trỏ vào file này nếu muốn dùng)")
 
 
 @app.command()

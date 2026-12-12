@@ -3,7 +3,8 @@ import json
 from vnradar.models import NovelIdea, Stage, Video
 from vnradar.pipeline import step_match
 from vnradar.source.finder import CatalogIndex
-from vnradar.source.hanviet import (HanVietIndex, Readings, Row, decide, find_source_hv, fold, load_rows,
+from vnradar.source.hanviet import (HanVietIndex, Readings, Row, decide, evaluate, find_source_hv, fold, load_rows,
+                                    name_in_text, translate_titles,
                                     pick_with_llm)
 from vnradar.store import Store
 
@@ -110,3 +111,52 @@ def test_load_rows_accepts_old_and_new_jsonl(tmp_path):
     p = tmp_path / "c.jsonl"
     p.write_text('{"title_zh":"斗破苍穹","site":"piaotia","url":"u"}\n{"title_zh":"x","site":"s","url":"v","author":"a","blurb":"b"}\n', encoding="utf-8")
     assert [r.author for r in load_rows(p)] == ["", "a"]
+
+
+# ---------- bằng chứng độc lập, dịch nghĩa, đánh giá ----------
+R2 = Readings({**R.table, "韩": {"han"}, "立": {"lap"}, "叶": {"diep"}, "春": {"xuan"}, "秋": {"thu"}, "光": {"quang"}, "脑": {"nao"}})
+
+
+def test_character_and_author_rescue_a_renamed_novel():
+    # tên Việt bị đổi hẳn, nhưng tác giả + nhân vật phiên âm Hán Việt vẫn khớp; tên truyện chỉ khớp vừa
+    rows = [Row("凡人修仙传", "p", "https://p/1", "忘语", "韩立从山村走入修仙界"), Row("斗破苍穹", "p", "https://p/2", "天蚕土豆", "")]
+    idx = HanVietIndex(rows, R2)
+    c = idx.candidates("Tu Tiên Truyện", author_vi="Vong Ngữ", characters_vi=["Hàn Lập"])
+    assert c[0].row.url == "https://p/1" and c[0].author_hit and c[0].char_hits == 1
+    assert decide(c).row.url == "https://p/1"
+    # thiếu tên nhân vật thì không đủ bằng chứng độc lập để tự chấp nhận
+    assert decide(idx.candidates("Tu Tiên Truyện", author_vi="Vong Ngữ")) is None
+
+
+def test_character_name_needs_two_syllables_and_exact_order():
+    assert not name_in_text(["han"], "韩立", R2)
+    assert not name_in_text(["lap", "han"], "韩立", R2)
+    assert name_in_text(["han", "lap"], "他叫韩立。", R2)
+
+
+def test_meaning_translated_title_matches_via_offline_translation():
+    rows = [Row("我有一本生死簿", "p", "https://p/5", title_vi="Ta Có Một Quyển Sổ Sinh Tử")]
+    idx = HanVietIndex(rows, R2)
+    c = idx.candidates("Ta có một cuốn sổ sinh tử")
+    assert c and c[0].row.url == "https://p/5" and 0.5 <= c[0].title_score <= 0.9
+
+
+def test_translate_titles_skips_bad_batches_and_never_overwrites():
+    rows = [Row("甲", "s", "u1"), Row("乙", "s", "u2"), Row("丙", "s", "u3", title_vi="Đã có")]
+    ok = translate_titles(rows, lambda p: json.dumps({"titles": ["A", "B"]}))
+    assert [r.title_vi for r in ok] == ["A", "B", "Đã có"]
+    assert [r.title_vi for r in translate_titles(rows, lambda p: json.dumps({"titles": ["chỉ một"]}))] == ["", "", "Đã có"]
+    assert [r.title_vi for r in translate_titles(rows, lambda p: "rác")] == ["", "", "Đã có"]
+
+
+def test_evaluate_counts_right_wrong_review_and_absent():
+    idx = HanVietIndex(ROWS, R)
+    gold = [
+        {"title_vi": "Đấu Phá Thương Khung", "expected_url": "https://p/2"},          # đúng, tự chấp nhận
+        {"title_vi": "Đấu Phá Thương Khung", "expected_url": "https://p/1"},          # sai đáp án
+        {"title_vi": "Kẻ Săn Hầm Ngục", "expected_url": None},                         # vắng: phải từ chối
+        {"title_vi": "Phàm Nhân Tu Tiên Truyện Mới", "expected_url": "https://p/1"},   # có đáp án nhưng chưa tự chấp nhận
+    ]
+    r = evaluate(gold, idx)
+    assert (r["accepted_right"], r["accepted_wrong"], r["rejected_right"]) == (1, 1, 1)
+    assert r["precision"] == 0.5 and r["n"] == 4

@@ -15,3 +15,13 @@ def compose_reply(idea: NovelIdea, novel_url: str, comment_id: str) -> str:
     blurb = f" ({idea.genre})" if idea.genre else ""
     pick = int(stable_id(comment_id), 16) % len(_VARIANTS)
     return _VARIANTS[pick].format(title=title, blurb=blurb, url=novel_url)
+
+
+_HONEST = "Video nhắc tới bộ «{title}»{blurb}. Mình chưa tìm được bản đọc đáng tin để gửi link, nên chưa dám chỉ chỗ đọc."
+
+
+def compose_honest_reply(idea: NovelIdea) -> str:
+    """Khi CHƯA có truyện gốc/bản dịch: chỉ nói lại đúng tên mà video đã nói, nói thẳng là chưa có link.
+    Không tự nhận là người dịch, không bịa link, không đoán tên Trung."""
+    blurb = f" ({idea.genre})" if idea.genre else ""
+    return _HONEST.format(title=idea.title_vi, blurb=blurb)
