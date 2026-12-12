@@ -244,3 +244,13 @@ def test_captions_survive_ytdlp_error_and_prefer_language_order():
         return subprocess.CompletedProcess(cmd, 1)      # 429 ở một ngôn ngữ khác
     assert captions_extractor("https://www.youtube.com/watch?v=abc", runner) == "nihao"
     assert captions_extractor("https://www.youtube.com/watch?v=abc", runner, langs="en,zh") == "hello"
+
+
+def test_ideas_prompt_includes_video_title():
+    from vnradar.ideas.extractor import extract_ideas
+    prompts = []
+    def llm(prompt):
+        prompts.append(prompt)
+        return '{"novels": []}'
+    extract_ideas("youtube:v", "không nhắc tên", llm, title="[End] Cửu Thiên Kiếm Pháp")
+    assert "[End] Cửu Thiên Kiếm Pháp" in prompts[0]

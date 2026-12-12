@@ -12,7 +12,8 @@ PROMPT = (
     'Trả về JSON dạng {{"novels":[{{"title_vi":..., "title_zh_guess":..., "genre":..., '
     '"premise":..., "confidence":...}}]}}. premise: tóm tắt cốt truyện bằng lời của bạn, tối đa 60 từ, '
     "không trích nguyên văn transcript. confidence từ 0 đến 1. Không nhắc tên truyện thì trả "
-    '{{"novels":[]}}.\n\n{text}'
+    '{{"novels":[]}}. Tiêu đề video thường chứa tên truyện: dùng nó làm gợi ý. Phim, game, đồ chơi '
+    "không phải truyện chữ thì bỏ qua.\n\nTiêu đề video: {title}\n\nTranscript:\n{text}"
 )
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 _RULES = [re.compile(r"《([^》]{2,40})》"), re.compile(r"truyện\s+[\"“]([^\"”]{2,60})[\"”]", re.I)]
@@ -53,7 +54,7 @@ def _parse(raw: str) -> list[dict]:
 
 
 def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | None = None,
-                  max_chunks: int = 4) -> list[NovelIdea]:
+                  max_chunks: int = 4, title: str = "") -> list[NovelIdea]:
     if not transcript.strip():
         return []
     found: list[dict] = []
@@ -71,7 +72,7 @@ def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | N
         merge({"title_zh_guess": t, "confidence": 0.5} if _CJK.search(t) else {"title_vi": t, "confidence": 0.5})
     if llm is not None:
         for chunk in chunk_text(transcript, max_chunks=max_chunks):
-            for it in _parse(llm(PROMPT.format(text=chunk))):
+            for it in _parse(llm(PROMPT.format(title=title, text=chunk))):
                 merge(it)
     ideas = []
     for n, d in enumerate(found):

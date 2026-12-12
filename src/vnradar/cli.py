@@ -52,11 +52,12 @@ def extract():
 
 
 @app.command()
-def ideas(use_llm: bool = typer.Option(True, help="Tắt để chỉ dùng luật, 0 đồng.")):
+def ideas(use_llm: bool = typer.Option(True, help="Tắt để chỉ dùng luật, 0 đồng."),
+          max_chunks: int = typer.Option(4, help="Số đoạn transcript (3000 ký tự) gửi DeepSeek cho mỗi video.")):
     """Rút ý tưởng: luật trước, DeepSeek sau (cần DEEPSEEK_API_KEY)."""
     s, st = _ctx()
     llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls)) if use_llm and s.deepseek_key else None
-    typer.echo(f"ý tưởng: {step_ideas(st, llm)}")
+    typer.echo(f"ý tưởng: {step_ideas(st, llm, max_chunks)}")
 
 
 @app.command()
