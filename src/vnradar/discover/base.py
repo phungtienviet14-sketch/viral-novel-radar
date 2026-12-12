@@ -18,7 +18,7 @@ def views_per_hour(v: Video, now: datetime | None = None) -> float:
     return v.views / hours
 
 
-def is_viral(v: Video, min_views_per_hour: float = 500, min_views_unknown_age: int = 50_000,
+def is_viral(v: Video, min_views_per_hour: float = 100, min_views_unknown_age: int = 50_000,
              now: datetime | None = None) -> bool:
     """Viral = tốc độ tăng view. Không rõ ngày đăng thì mới dùng tổng view."""
     if v.published_at is None:

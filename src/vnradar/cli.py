@@ -25,7 +25,7 @@ def _ctx() -> tuple[Settings, Store]:
 @app.command()
 def discover(query: str = "review truyện chữ", limit: int = 20,
              days: int = typer.Option(30, help="Chỉ lấy video đăng trong N ngày (0 = mọi thời kỳ)."),
-             min_vph: float = typer.Option(500, help="Ngưỡng viral: view mỗi giờ.")):
+             min_vph: float = typer.Option(100, help="Ngưỡng viral: view mỗi giờ.")):
     """Quét YouTube (cần YOUTUBE_API_KEY; tốn ~101 đơn vị quota)."""
     s, st = _ctx()
     if not s.youtube_key:

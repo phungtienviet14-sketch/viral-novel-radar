@@ -29,7 +29,7 @@ pip install -e .[dev] && pytest
 cp .env.example .env
 vnradar discover | extract | ideas | match | handoff | queue | approve <id> | stop | resume
 ```
-`discover` mặc định chỉ lấy video 30 ngày gần đây (`--days`), ngưỡng viral 500 view/giờ (`--min-vph`; video truyện chữ thường đạt 100–900). `ideas --max-chunks N` giới hạn số lượt gọi DeepSeek mỗi video.
+`discover` mặc định chỉ lấy video 30 ngày gần đây (`--days`), ngưỡng viral 100 view/giờ (`--min-vph`; video truyện chữ thường đạt 100–900). `ideas --max-chunks N` giới hạn số lượt gọi DeepSeek mỗi video.
 `yt-dlp` cần cài riêng cho bước `extract`. Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
 
 `.env` tự nạp từ thư mục đang chạy (không commit).

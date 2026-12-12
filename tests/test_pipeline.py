@@ -29,7 +29,7 @@ def test_store_dedup_keeps_progress():
 
 
 def test_viral_is_velocity_not_total():
-    old = vid("o", views=1_000_000, published_at=NOW - timedelta(days=400))
+    old = vid("o", views=100_000, published_at=NOW - timedelta(days=400))
     fresh = vid("f", views=20_000, published_at=NOW - timedelta(hours=10))
     assert not is_viral(old, now=NOW) and is_viral(fresh, now=NOW)
     assert views_per_hour(fresh, NOW) == 2000
