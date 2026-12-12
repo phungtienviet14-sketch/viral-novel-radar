@@ -38,6 +38,8 @@ class NovelIdea(BaseModel):
     idx: int = 0
     title_vi: str | None = None
     title_zh_guess: str | None = None
+    author_vi: str | None = None         # tác giả nếu video nhắc (khóa mạnh: luôn được phiên âm Hán Việt)
+    characters_vi: list[str] = Field(default_factory=list)   # tên nhân vật nhắc tới (cũng khóa mạnh)
     genre: str | None = None
     premise: str = ""                    # <= 60 từ, tự viết lại; KHÔNG chép câu chữ của video gốc
     confidence: float = Field(0.0, ge=0, le=1)
@@ -53,3 +55,18 @@ class SourceMatch(BaseModel):
     source_site: str
     source_url: str
     score: float = Field(0.0, ge=0, le=1)
+    method: str = "name"      # name: khớp tên Trung đoán; hanviet / hanviet+llm: tra Hán Việt ngược trong danh mục
+
+
+class Unmatched(BaseModel):
+    """Ý tưởng chưa tìm được truyện gốc: nằm trong hàng chờ duyệt thay vì biến mất.
+    reason: no_title | no_index | not_in_catalog | ambiguous | llm_declined."""
+    idea_key: str
+    video_key: str
+    title: str = ""
+    reason: str
+    candidates: list[dict] = Field(default_factory=list)     # tối đa 5: title_zh, author, url, score, bằng chứng
+    catalog_sig: str = ""                                    # dấu vân danh mục lúc thử; đổi thì thử lại
+    attempts: int = 1
+    status: str = "open"                                     # open | resolved | dismissed
+    note: str = ""

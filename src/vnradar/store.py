@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
-from .models import NovelIdea, SourceMatch, Stage, Video
+from .models import NovelIdea, SourceMatch, Stage, Unmatched, Video
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS videos(key TEXT PRIMARY KEY, stage TEXT NOT NULL, data TEXT NOT NULL);
@@ -15,6 +15,9 @@ CREATE INDEX IF NOT EXISTS videos_stage ON videos(stage);
 CREATE TABLE IF NOT EXISTS ideas(key TEXT PRIMARY KEY, video_key TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ideas_video ON ideas(video_key);
 CREATE TABLE IF NOT EXISTS matches(idea_key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS unmatched(idea_key TEXT PRIMARY KEY, status TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS unmatched_status ON unmatched(status);
+CREATE TABLE IF NOT EXISTS aliases(title_key TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS drafts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, video_key TEXT NOT NULL,
   target_id TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
@@ -95,6 +98,28 @@ class Store:
 
     def match_of(self, idea_key: str) -> SourceMatch | None:
         r = self.db.execute("SELECT data FROM matches WHERE idea_key=?", (idea_key,)).fetchone()
+        return SourceMatch(**json.loads(r["data"])) if r else None
+
+    # ---- hàng chờ duyệt: ý tưởng chưa tìm được truyện gốc ----
+    def save_unmatched(self, u: Unmatched) -> None:
+        self.db.execute("INSERT OR REPLACE INTO unmatched VALUES(?,?,?)", (u.idea_key, u.status, u.model_dump_json()))
+        self.db.commit()
+
+    def unmatched_of(self, idea_key: str) -> Unmatched | None:
+        r = self.db.execute("SELECT data FROM unmatched WHERE idea_key=?", (idea_key,)).fetchone()
+        return Unmatched(**json.loads(r["data"])) if r else None
+
+    def unmatched(self, status: str = "open") -> list[Unmatched]:
+        rows = self.db.execute("SELECT data FROM unmatched WHERE status=? ORDER BY idea_key", (status,)).fetchall()
+        return [Unmatched(**json.loads(r["data"])) for r in rows]
+
+    # ---- bí danh: cặp (tên Việt -> truyện) do NGƯỜI xác nhận; lần sau tra thẳng, không tốn LLM ----
+    def save_alias(self, title_key: str, m: SourceMatch) -> None:
+        self.db.execute("INSERT OR REPLACE INTO aliases VALUES(?,?)", (title_key, m.model_dump_json()))
+        self.db.commit()
+
+    def alias_of(self, title_key: str) -> SourceMatch | None:
+        r = self.db.execute("SELECT data FROM aliases WHERE title_key=?", (title_key,)).fetchone()
         return SourceMatch(**json.loads(r["data"])) if r else None
 
     # ---- drafts ----
