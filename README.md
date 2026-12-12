@@ -20,6 +20,7 @@ src/vnradar/
   comment/   hàng nháp bền, duyệt tay, hạn mức ngày, dry-run, dừng khẩn cấp
   reply/     nhận câu hỏi tên truyện, soạn trả lời; YouTube đọc qua API, TikTok làm tay
   publish/   kịch bản + cổng độ giống + thư mục chờ đăng + dựng video 9:16 bằng ffmpeg và TTS piper local (cần cài piper + ffmpeg)
+  web.py     trang quản lý cục bộ (xem dưới), chỉ thư viện chuẩn
   store.py   SQLite: videos, ideas, matches, drafts, rate_log, account_state
 ```
 
@@ -33,3 +34,18 @@ vnradar discover | extract | ideas | match | handoff | queue | approve <id> | st
 `yt-dlp` cần cài riêng cho bước `extract`. Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
 
 `.env` tự nạp từ thư mục đang chạy (không commit).
+
+## Trang quản lý (chạy cục bộ)
+```
+vnradar web            # rồi mở http://127.0.0.1:8765  (đổi cổng: --port 9000)
+```
+Một lệnh, không cần cài thêm gì, không gọi API nào và không tốn tiền. Năm trang (tiếng Việt):
+- **Tổng quan**: quota YouTube, lượt DeepSeek, số bài đã đăng so với hạn mức ngày (báo "gần hết"/"HẾT HẠN MỨC"), chi phí DeepSeek ước tính, chế độ dry-run, lịch sử 7 ngày, tỉ lệ khớp truyện gốc. Nút **DỪNG KHẨN CẤP** có ở mọi trang; đang dừng thì hiện băng đỏ và nút "Bật lại".
+- **Chờ duyệt ý tưởng**: ý tưởng chưa tìm được truyện gốc, kèm lý do và tối đa 5 ứng viên. Chọn ứng viên, nhập tay tên Trung + URL https, hoặc loại (dùng lại `resolve`/`alias`/`dismiss`; lần sau cùng tên Việt tự khớp).
+- **Nháp bình luận**: sửa, duyệt, từ chối nháp bình luận/trả lời.
+- **Nháp video**: xem, sửa, duyệt, từ chối kịch bản trong thư mục chờ đăng (`VNR_PUBLISH_DIR`, mặc định `data/publish`). Sửa kịch bản thì kiểm lại độ giống với transcript; không còn transcript hoặc độ giống cao thì phải tích ô xác nhận mới duyệt được.
+- **Video & ý tưởng**: video đã quét xếp theo view/giờ, ý tưởng rút ra và trạng thái khớp.
+
+**Duyệt chỉ là đánh dấu "đã duyệt" trong SQLite. Trang này không đăng bình luận hay video, và không gọi YouTube/DeepSeek.** Đăng thật vẫn là lệnh riêng, mặc định dry-run.
+
+**An toàn: trang KHÔNG có đăng nhập.** Vì vậy nó chỉ bind `127.0.0.1` (từ chối `0.0.0.0` và mọi địa chỉ khác), kiểm header `Host` (chống DNS rebinding), kiểm `Origin` và mã CSRF cho mọi thao tác ghi, và escape mọi dữ liệu lấy từ video. Đừng đặt sau reverse proxy hay port-forward ra ngoài. Chi phí DeepSeek chỉ là ước tính (`VNR_LLM_COST_PER_CALL`, mặc định 0,0005 USD/lượt) vì radar chưa ghi số token.
