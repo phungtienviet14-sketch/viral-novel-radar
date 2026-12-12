@@ -1,30 +1,44 @@
-"""YouTube Data API v3 (chính thức). TikTok: thêm lớp tương tự khi có quyền API."""
+"""YouTube Data API v3 (chính thức). search.list ~100 đơn vị, videos.list ~1 đơn vị trên 10.000/ngày
+(con số cần kiểm lại với tài liệu hiện hành); QuotaGuard chặn trước khi vượt."""
+from datetime import datetime
 import httpx
 from ..models import Video
+from ..quota import QuotaGuard
+
+API = "https://www.googleapis.com/youtube/v3"
 
 
 class YouTube:
     platform = "youtube"
 
-    def __init__(self, api_key: str, client: httpx.Client | None = None):
-        self.key, self.http = api_key, client or httpx.Client(timeout=20)
+    def __init__(self, api_key: str, client: httpx.Client | None = None, quota: QuotaGuard | None = None):
+        self.key, self.http, self.quota = api_key, client or httpx.Client(timeout=20), quota
 
-    def search(self, query: str, limit: int = 20) -> list[Video]:
-        r = self.http.get("https://www.googleapis.com/youtube/v3/search", params={
-            "part": "snippet", "q": query, "type": "video", "order": "viewCount",
-            "maxResults": min(limit, 50), "key": self.key})
+    def _spend(self, units: int) -> None:
+        if self.quota:
+            self.quota.spend(units)
+
+    def search(self, query: str, limit: int = 20, creative_commons_only: bool = False) -> list[Video]:
+        params = {"part": "snippet", "q": query, "type": "video", "order": "viewCount",
+                  "maxResults": min(limit, 50), "key": self.key}
+        if creative_commons_only:
+            params["videoLicense"] = "creativeCommon"
+        self._spend(100)
+        r = self.http.get(f"{API}/search", params=params)
         r.raise_for_status()
         ids = [i["id"]["videoId"] for i in r.json().get("items", [])]
         if not ids:
             return []
-        s = self.http.get("https://www.googleapis.com/youtube/v3/videos", params={
-            "part": "snippet,statistics", "id": ",".join(ids), "key": self.key})
+        self._spend(1)
+        s = self.http.get(f"{API}/videos", params={"part": "snippet,statistics", "id": ",".join(ids), "key": self.key})
         s.raise_for_status()
         out = []
         for it in s.json().get("items", []):
-            st = it.get("statistics", {})
+            st, sn = it.get("statistics", {}), it["snippet"]
+            published = sn.get("publishedAt")
             out.append(Video(platform=self.platform, video_id=it["id"],
                              url=f"https://www.youtube.com/watch?v={it['id']}",
-                             title=it["snippet"]["title"],
-                             views=int(st.get("viewCount", 0)), likes=int(st.get("likeCount", 0))))
+                             title=sn["title"], channel=sn.get("channelTitle", ""),
+                             views=int(st.get("viewCount", 0)), likes=int(st.get("likeCount", 0)),
+                             published_at=datetime.fromisoformat(published.replace("Z", "+00:00")) if published else None))
         return out

@@ -1,31 +1,162 @@
-"""SQLite store; mỗi video là một dòng JSON, đổi stage qua một hàm duy nhất."""
+"""SQLite lưu bền: videos, ideas, matches, drafts, rate_log, account_state.
+Hạn mức theo ngày tính từ bảng rate_log (không từ RAM) nên khởi động lại không làm mất đếm."""
+from __future__ import annotations
 import json
 import sqlite3
-from .models import Stage, Video
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterable
+from .models import NovelIdea, SourceMatch, Stage, Video
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS videos(key TEXT PRIMARY KEY, stage TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS videos_stage ON videos(stage);
+CREATE TABLE IF NOT EXISTS ideas(key TEXT PRIMARY KEY, video_key TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ideas_video ON ideas(video_key);
+CREATE TABLE IF NOT EXISTS matches(idea_key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS drafts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, video_key TEXT NOT NULL,
+  target_id TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL, decided_at TEXT, UNIQUE(kind, video_key, target_id));
+CREATE TABLE IF NOT EXISTS rate_log(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, units INTEGER NOT NULL, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS rate_log_kind_at ON rate_log(kind, at);
+CREATE TABLE IF NOT EXISTS account_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@dataclass
+class Draft:
+    id: int
+    kind: str            # comment | reply
+    video_key: str
+    target_id: str       # id bình luận được trả lời ('' với bình luận gốc)
+    text: str
+    status: str          # pending | approved | rejected | posted | dry_run | failed
 
 
 class Store:
     def __init__(self, path: str = ":memory:"):
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
-        self.db.execute("CREATE TABLE IF NOT EXISTS videos(key TEXT PRIMARY KEY, stage TEXT, data TEXT)")
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
 
-    @staticmethod
-    def key(v: Video) -> str:
-        return f"{v.platform}:{v.video_id}"
-
+    # ---- videos ----
     def upsert(self, v: Video) -> bool:
-        """Trả True nếu là video mới."""
-        k = self.key(v)
-        new = self.db.execute("SELECT 1 FROM videos WHERE key=?", (k,)).fetchone() is None
-        if new:
-            self.db.execute("INSERT INTO videos VALUES(?,?,?)", (k, v.stage.value, v.model_dump_json()))
-            self.db.commit()
-        return new
+        """Trả True nếu là video mới (video đã có thì giữ nguyên, không ghi đè tiến độ)."""
+        cur = self.db.execute("INSERT OR IGNORE INTO videos VALUES(?,?,?)", (v.key, v.stage.value, v.model_dump_json()))
+        self.db.commit()
+        return cur.rowcount == 1
 
     def save(self, v: Video) -> None:
-        self.db.execute("UPDATE videos SET stage=?, data=? WHERE key=?", (v.stage.value, v.model_dump_json(), self.key(v)))
+        self.db.execute("UPDATE videos SET stage=?, data=? WHERE key=?", (v.stage.value, v.model_dump_json(), v.key))
         self.db.commit()
 
+    def get(self, key: str) -> Video | None:
+        r = self.db.execute("SELECT data FROM videos WHERE key=?", (key,)).fetchone()
+        return Video(**json.loads(r["data"])) if r else None
+
     def by_stage(self, stage: Stage) -> list[Video]:
-        rows = self.db.execute("SELECT data FROM videos WHERE stage=?", (stage.value,)).fetchall()
-        return [Video(**json.loads(r[0])) for r in rows]
+        rows = self.db.execute("SELECT data FROM videos WHERE stage=? ORDER BY key", (stage.value,)).fetchall()
+        return [Video(**json.loads(r["data"])) for r in rows]
+
+    def purge_transcripts(self, older_than_days: int = 7, now: datetime | None = None) -> int:
+        """Xóa transcript của người khác sau N ngày; chỉ giữ URL, số liệu và NovelIdea."""
+        cutoff = (now or utcnow()) - timedelta(days=older_than_days)
+        n = 0
+        for r in self.db.execute("SELECT data FROM videos").fetchall():
+            v = Video(**json.loads(r["data"]))
+            if v.transcript and (v.transcript_at is None or v.transcript_at <= cutoff):
+                v.transcript = ""
+                self.save(v)
+                n += 1
+        return n
+
+    # ---- ideas / matches ----
+    def replace_ideas(self, video_key: str, ideas: Iterable[NovelIdea]) -> None:
+        self.db.execute("DELETE FROM ideas WHERE video_key=?", (video_key,))
+        self.db.executemany("INSERT INTO ideas VALUES(?,?,?)",
+                            [(i.key, video_key, i.model_dump_json()) for i in ideas])
+        self.db.commit()
+
+    def ideas_of(self, video_key: str) -> list[NovelIdea]:
+        rows = self.db.execute("SELECT data FROM ideas WHERE video_key=? ORDER BY key", (video_key,)).fetchall()
+        return [NovelIdea(**json.loads(r["data"])) for r in rows]
+
+    def save_match(self, m: SourceMatch) -> None:
+        self.db.execute("INSERT OR REPLACE INTO matches VALUES(?,?)", (m.idea_key, m.model_dump_json()))
+        self.db.commit()
+
+    def match_of(self, idea_key: str) -> SourceMatch | None:
+        r = self.db.execute("SELECT data FROM matches WHERE idea_key=?", (idea_key,)).fetchone()
+        return SourceMatch(**json.loads(r["data"])) if r else None
+
+    # ---- drafts ----
+    def add_draft(self, kind: str, video_key: str, text: str, target_id: str = "", now: datetime | None = None) -> int | None:
+        """Trả id; None nếu bản nháp cùng (kind, video, target) đã tồn tại."""
+        cur = self.db.execute(
+            "INSERT OR IGNORE INTO drafts(kind, video_key, target_id, text, created_at) VALUES(?,?,?,?,?)",
+            (kind, video_key, target_id, text, (now or utcnow()).isoformat()))
+        self.db.commit()
+        return cur.lastrowid if cur.rowcount == 1 else None
+
+    def get_draft(self, draft_id: int) -> Draft | None:
+        r = self.db.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
+        return Draft(r["id"], r["kind"], r["video_key"], r["target_id"], r["text"], r["status"]) if r else None
+
+    def drafts(self, status: str) -> list[Draft]:
+        rows = self.db.execute("SELECT * FROM drafts WHERE status=? ORDER BY id", (status,)).fetchall()
+        return [Draft(r["id"], r["kind"], r["video_key"], r["target_id"], r["text"], r["status"]) for r in rows]
+
+    def set_draft_status(self, draft_id: int, status: str, now: datetime | None = None) -> None:
+        self.db.execute("UPDATE drafts SET status=?, decided_at=? WHERE id=?", (status, (now or utcnow()).isoformat(), draft_id))
+        self.db.commit()
+
+    def has_live_draft(self, video_key: str, kinds: tuple[str, ...]) -> bool:
+        """Video đã có bản nháp/bài đăng còn hiệu lực (chưa bị bỏ)?"""
+        q = ",".join("?" * len(kinds))
+        r = self.db.execute(f"SELECT 1 FROM drafts WHERE video_key=? AND kind IN ({q}) "
+                            "AND status NOT IN ('rejected','failed') LIMIT 1", (video_key, *kinds)).fetchone()
+        return r is not None
+
+    # ---- rate_log: hạn mức theo ngày UTC ----
+    @staticmethod
+    def _day_start(now: datetime) -> str:
+        return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+
+    def used_today(self, kinds: tuple[str, ...], now: datetime | None = None) -> int:
+        q = ",".join("?" * len(kinds))
+        r = self.db.execute(f"SELECT COALESCE(SUM(units),0) FROM rate_log WHERE kind IN ({q}) AND at>=?",
+                            (*kinds, self._day_start(now or utcnow()))).fetchone()
+        return int(r[0])
+
+    def record(self, kind: str, units: int = 1, now: datetime | None = None) -> None:
+        self.db.execute("INSERT INTO rate_log(kind, units, at) VALUES(?,?,?)", (kind, units, (now or utcnow()).isoformat()))
+        self.db.commit()
+
+    # ---- account_state: công tắc dừng khẩn cấp ----
+    def get_flag(self, key: str, default: str = "") -> str:
+        r = self.db.execute("SELECT value FROM account_state WHERE key=?", (key,)).fetchone()
+        return r["value"] if r else default
+
+    def set_flag(self, key: str, value: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO account_state VALUES(?,?)", (key, value))
+        self.db.commit()
+
+    @property
+    def stopped(self) -> bool:
+        return self.get_flag("stopped") == "1"
+
+    def stop(self, reason: str) -> None:
+        self.set_flag("stopped", "1")
+        self.set_flag("stop_reason", reason)
+
+    def resume(self) -> None:
+        self.set_flag("stopped", "0")
+        self.set_flag("stop_reason", "")
