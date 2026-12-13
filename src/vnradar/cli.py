@@ -11,6 +11,7 @@ from .discover.manual import from_urls
 from .discover.youtube import YouTube
 from .extract.ocr import available as ocr_available, ocr_extractor
 from .extract.transcript import asr_extractor, captions_extractor
+from .history import History, history_path, import_paths
 from .llm import deepseek_llm
 from .publish.package import rebuild_video, write_package
 from .publish.render import default_tts
@@ -76,6 +77,9 @@ def discover(query: list[str] = typer.Option(None, "--query", help="Từ khóa, 
                           only_kind=KINDS[kind], **({"skip": None} if keep_all else {}))
     except QuotaExceeded as e:
         typer.echo(f"dừng giữa chừng: {e}. Video đã quét được giữ lại.")
+    hist = History(history_path(s.db))
+    hist.add_skipped(skipped)                  # để trang quản lý hiện video bị loại và lý do
+    hist.close()
     typer.echo(f"video mới: {len(added)}; bỏ {len(skipped)} video không phải truyện chữ (--keep-all để giữ)")
     for reason, v in skipped:
         typer.echo(f"  [{reason}] {v.title[:70]} ({v.channel})")
@@ -86,6 +90,22 @@ def discover(query: list[str] = typer.Option(None, "--query", help="Từ khóa, 
             typer.echo(f"{label} mới: {len(group)}, đứng đầu theo view/giờ:")
             for i, v in enumerate(group[:10], 1):
                 typer.echo(f"  {i}. {views_per_hour(v, now):.0f}/giờ  {v.title[:70]}  {v.url}")
+
+
+@app.command("import")
+def import_cmd(paths: list[Path] = typer.Argument(..., help="File hoặc thư mục: vnr.db của lần chạy khác, proposals*.jsonl, data/experiments.")):
+    """Nhập số liệu cũ vào history.db để trang quản lý hiện đủ. Chỉ đọc file nguồn, không gọi API, không đụng hàng xử lý."""
+    s, _ = _ctx()
+    hist = History(history_path(s.db))
+    try:
+        done = import_paths(hist, paths, skip=[Path(s.db), Path(history_path(s.db))])
+    except FileNotFoundError as e:
+        raise typer.BadParameter(f"không thấy {e}")
+    finally:
+        hist.close()
+    for run, n in done:
+        typer.echo(f"  {run}: {n}")
+    typer.echo(f"đã nhập {len(done)} nguồn vào {history_path(s.db)}")
 
 
 @app.command("add-urls")

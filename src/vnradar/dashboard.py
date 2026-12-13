@@ -10,11 +10,10 @@ from pathlib import Path
 
 from .discover.filter import skip_reason
 from .history import History
-from .models import Stage, Video
+from .models import SHORT_MAX_SECONDS, Stage, Video
 from .source.hanviet import title_key
 from .store import Store
 
-SHORT_MAX_SECONDS = 180
 KINDS = {"short": "Shorts", "long": "Video dài", "unknown": "Chưa rõ"}
 E1_LABELS = {"phim": "phim", "hoathinh": "hoạt hình", "khac": "không phải truyện"}
 STATUS = {"matched": "đã khớp truyện gốc", "waiting": "có ý tưởng, chưa khớp", "pending": "chưa rút ý tưởng",

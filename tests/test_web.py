@@ -336,3 +336,17 @@ def test_read_pages_never_write_to_the_pipeline_database(env):
     for p in PAGES:
         body(app, p)
     assert list(Store(app.s.db).db.iterdump()) == before
+
+
+def test_videos_page_filters_by_kind_and_ranks_each_separately(env):
+    app, st, _ = env
+    for i, views, dur in (("a", 100, 30), ("b", 900, 900), ("c", 50, 40), ("d", 10, None)):
+        st.upsert(Video(platform="youtube", video_id=i, url=f"https://youtu.be/{i}", title=f"video-{i}", views=views,
+                        duration=dur))
+    b = body(app, "/videos")
+    assert "Shorts (2)" in b and "Video dài (1)" in b and "Tất cả (4)" in b
+    shorts = body(app, "/videos?kind=short")
+    assert "video-a" in shorts and "video-c" in shorts and "video-b" not in shorts and "video-d" not in shorts
+    long_ = body(app, "/videos?kind=long")
+    assert "video-b" in long_ and "video-a" not in long_ and "#1" in long_
+    assert "video-d" in body(app, "/videos?kind=la")          # giá trị lạ: hiện tất cả
