@@ -10,7 +10,7 @@ from .discover.base import Discoverer, is_viral, views_per_hour
 from .discover.filter import skip_reason
 from .extract.transcript import Extractor, extract_text
 from .handoff.translator import enqueue_proposal
-from .ideas.extractor import extract_ideas
+from .ideas.extractor import description_hints, extract_ideas
 from .models import SourceMatch, Stage, Unmatched, Video
 from .source.finder import SourceIndex, find_source, MIN_ZH_SCORE
 from .source.hanviet import HanVietIndex, find_source_hv, title_key
@@ -60,7 +60,9 @@ def step_extract(store: Store, extractors: list[Extractor], now: datetime | None
     for v in todo:
         text = extract_text(v.url, extractors)
         if text:
-            v.transcript, v.transcript_at, v.stage = text, now or utcnow(), Stage.TEXT_EXTRACTED
+            v.transcript, v.transcript_at = text, now or utcnow()
+        if text or description_hints(v.description, v.platform):     # mô tả đã ghi tên: không nghe được vẫn tra
+            v.stage = Stage.TEXT_EXTRACTED
             store.save(v)
             n += 1
     return n

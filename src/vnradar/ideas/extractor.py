@@ -47,8 +47,25 @@ _DESC_AUTHOR = re.compile(r"(?:^|[\n|•])\s*tác\s+giả\s*[:：]\s*([^\n|#•]
 _TRAIL = re.compile(r"[\s.,;:\-–—]+$")
 
 
-def description_hints(description: str) -> dict:
-    """Tên truyện và tác giả mà chủ kênh tự ghi trong mô tả video. Chỉ đọc dòng có nhãn rõ, không đoán."""
+_HEADLINE_AD = re.compile(r"\b(?:full|miễn phí|app|review|reivew|ytb|tiktok|truyện hhn|tập|chương|chap|phần)\b", re.I)
+
+
+def headline_title(description: str) -> str:
+    """Kênh review trên TikTok hay mở mô tả bằng tên truyện, không kèm nhãn: "Tên Truyện | Review ... #hashtag".
+    Chỉ nhận đoạn đầu viết hoa từng chữ như một tên riêng; câu giật tít viết thường thì bỏ."""
+    head = re.split(r"[|#\n]", description or "", maxsplit=1)[0]
+    for part in re.split(r"\s[-–—]\s", head):
+        part = re.sub(r"^\W+|\W+$", "", part)
+        words = [w for w in part.split() if w[0].isalpha()]
+        if (2 <= len(words) <= 18 and not part.isupper() and not _HEADLINE_AD.search(part)
+                and sum(w[0].isupper() for w in words) >= 0.8 * len(words)):
+            return part
+    return ""
+
+
+def description_hints(description: str, platform: str = "") -> dict:
+    """Tên truyện và tác giả mà chủ kênh tự ghi trong mô tả video. Đọc dòng có nhãn rõ; riêng TikTok
+    không có nhãn thì đọc tên đứng đầu mô tả (vẫn chỉ là ứng viên cho tới khi khớp truyện gốc)."""
     out: dict = {}
     if m := _DESC_TITLE.search(description or ""):
         raw = m.group(1)
@@ -63,6 +80,8 @@ def description_hints(description: str) -> dict:
         author = _TRAIL.sub("", m.group(1).strip())
         if author and not _CJK.search(author):
             out["author_vi"] = author
+    if not out and platform == "tiktok" and (title := headline_title(description)):
+        out["title_vi"] = title
     return out
 
 
@@ -91,7 +110,7 @@ def _parse(raw: str) -> list[dict]:
 
 def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | None = None,
                   max_chunks: int = 4, title: str = "", description: str = "") -> list[NovelIdea]:
-    hint = description_hints(description)
+    hint = description_hints(description, video_key.split(":", 1)[0])
     if not transcript.strip() and not hint:
         return []
     found: list[dict] = []

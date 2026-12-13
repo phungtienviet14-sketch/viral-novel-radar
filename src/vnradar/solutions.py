@@ -311,7 +311,7 @@ def video_row(store: Store, v: Video, cat: Catalog | None = None, now: datetime 
         evidence["author"] = first.author_vi
     if first.characters_vi:
         evidence["characters"] = first.characters_vi[:10]
-    if description_hints(v.description):
+    if description_hints(v.description, v.platform):
         evidence["description"] = "chủ kênh ghi tên truyện trong mô tả"
     solved = _dedupe([c for _, (st, _, cs, _) in results if st == "solved" for c in cs])
     maybe = [c for _, (st, _, cs, _) in results if st == "candidates" for c in cs]
@@ -409,7 +409,7 @@ def solve_url(store: Store, url: str, *, index: SourceIndex, cat: Catalog, extra
             find_links(store, v)
         return video_row(store, store.get(v.key) or v, cat, now)
 
-    if description_hints(v.description):          # 5.3 bước 1: chủ kênh ghi tên trong mô tả
+    if description_hints(v.description, v.platform):          # 5.3 bước 1: chủ kênh ghi tên trong mô tả
         row = match(extract_ideas(v.key, "", None, title=v.title, description=v.description))
         if row is not None and row["status"] == "solved":
             return row
