@@ -17,6 +17,15 @@ def compose_reply(idea: NovelIdea, novel_url: str, comment_id: str) -> str:
     return _VARIANTS[pick].format(title=title, blurb=blurb, url=novel_url)
 
 
+_EXISTING = "Bộ này là «{title}»{blurb}. Trang khác đã có bản dịch, bạn đọc thử ở: {urls} (bản dịch đó không phải của mình)."
+
+
+def compose_existing_reply(idea: NovelIdea, urls: list[str]) -> str:
+    """Trỏ sang bản dịch công khai của người khác: chỉ dẫn link, nói rõ không phải bản của mình."""
+    blurb = f" ({idea.genre})" if idea.genre else ""
+    return _EXISTING.format(title=idea.title_vi or idea.title_zh_guess or "?", blurb=blurb, urls=" , ".join(urls))
+
+
 _HONEST = "Video nhắc tới bộ «{title}»{blurb}. Mình chưa tìm được bản đọc đáng tin để gửi link, nên chưa dám chỉ chỗ đọc."
 
 

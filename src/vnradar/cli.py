@@ -21,6 +21,7 @@ from .quota import QuotaExceeded, QuotaGuard
 from .source import piaotia
 from .source.finder import CatalogIndex
 from .source.library import Library
+from .source.translations import Fetcher, Target, describe, load_targets, mark_owned, matched_targets, step_translations
 from .handoff.translator import proposal_rows, write_proposals_jsonl
 import json
 from .models import SourceMatch
@@ -224,15 +225,67 @@ def index_titles(out: Path = typer.Option(Path("data/catalog.titles.jsonl")), ba
 
 
 @app.command()
-def handoff(jsonl: Path = typer.Option(None, help="Ghi thêm một file JSONL cho `python -m scripts.import_proposals` của truyen-dich-viet.")):
-    """Ghi đề xuất vào outbox (và --jsonl cho hàng chờ duyệt của web dịch). Không dịch."""
+def handoff(jsonl: Path = typer.Option(None, help="Ghi thêm một file JSONL cho `python -m scripts.import_proposals` của truyen-dich-viet."),
+            check: bool = typer.Option(True, "--check/--no-check", help="Tra bản dịch có sẵn trên trang khác trước khi đề xuất.")):
+    """Ghi đề xuất vào outbox (và --jsonl cho hàng chờ duyệt của web dịch). Không dịch.
+    Trước đó tra xem truyện đã có bản dịch công khai chưa và ghi kết quả vào đề xuất."""
     s, st = _ctx()
+    if check:
+        step_translations(st, matched_targets(st), Fetcher(), progress=_show_check)
     typer.echo(f"đề xuất: {step_handoff(st, Path(s.outbox))}")
     if jsonl:
         cat, idx = Path(s.catalog), Path(s.index)
         rows = load_source_rows(cat, idx) if cat.exists() or idx.exists() else []
         n = write_proposals_jsonl(proposal_rows(st, rows, Library(rows)), jsonl)
         typer.echo(f"{n} truyện chưa có trong thư viện web dịch -> {jsonl}")
+
+
+def _show_check(c) -> None:
+    head = f"{c.title_vi} {c.title_zh}".strip()
+    if c.status == "owned":
+        typer.echo(f"{head}: {c.note}")
+        return
+    usable = [x for x in c.links if x.confidence != "low"]
+    label = {"found": f"ĐÃ CÓ {len(usable)} link", "not_found": f"chưa thấy trên {len(c.sites_checked)} trang",
+             "unchecked": "không trang nào đọc được"}.get(c.status, c.status)
+    typer.echo(f"{head}: {label}")
+    for x in c.links:
+        typer.echo(f"    [{x.confidence}] {describe(x)} {x.url}")
+    for site, why in c.sites_failed.items():
+        typer.echo(f"    (bỏ qua {site}: {why})")
+
+
+@app.command()
+def translations(file: Path = typer.Option(None, "--file", help='JSONL: {"title_vi","title_zh","author_vi","alt_titles"}.'),
+                 title: str = typer.Option("", help="Tra một truyện theo tên Việt."),
+                 zh: str = typer.Option("", help="Tên Trung đi cùng --title."),
+                 author: str = typer.Option("", help="Tác giả (Hán Việt) đi cùng --title."),
+                 refresh: bool = typer.Option(False, help="Tra lại cả truyện vừa tra trong 14 ngày."),
+                 show: bool = typer.Option(False, help="Chỉ in kết quả đã lưu, không gọi mạng.")):
+    """Truyện đã có bản dịch tiếng Việt công khai chưa? Mặc định tra mọi truyện đã khớp tên Trung.
+    Chỉ lưu link và số chương, không tải nội dung; đi chậm, theo robots.txt. Không tốn tiền."""
+    _, st = _ctx()
+    if show:
+        for c in st.translations():
+            _show_check(c)
+        return
+    if title:
+        targets = [Target(title, zh, author)]
+    elif file:
+        targets = load_targets(file.read_text(encoding="utf-8").splitlines())
+    else:
+        targets = matched_targets(st)
+    if not targets:
+        typer.echo("chưa có truyện nào đã khớp tên Trung (dùng --title hoặc --file)")
+        return
+    step_translations(st, targets, Fetcher(), refresh=refresh, progress=_show_check)
+
+
+@app.command("own-translation")
+def own_translation(title_vi: str, zh: str = typer.Option("", help="Tên Trung."), note: str = ""):
+    """Đánh dấu "tôi đã có file dịch truyện này": không tra, không gắn link của người khác."""
+    _, st = _ctx()
+    _show_check(mark_owned(st, title_vi, zh, note))
 
 
 @app.command()
