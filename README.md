@@ -43,6 +43,18 @@ Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
 
 **Tự cập nhật trên máy Windows:** `pwsh -File .\deploy\cd.ps1 install -WithWeb` một lần; sau đó mỗi lần `main` có bản mới đã qua CI, máy tự kéo về, kiểm và quay về bản cũ nếu hỏng. Xem [docs/CD.md](docs/CD.md).
 
+## Tra bản dịch có sẵn (trước khi cho AI dịch)
+```
+vnradar translations                                    # mọi truyện đã khớp tên Trung
+vnradar translations --title "Tiên Nghịch" --zh 仙逆 --author "Nhĩ Căn"
+vnradar translations --file data/translation-targets.jsonl   # mỗi dòng {"title_vi","title_zh","author_vi","alt_titles"}
+vnradar translations --show                              # xem lại kết quả đã lưu, không gọi mạng
+vnradar own-translation "Cổ Chân Nhân" --zh 蛊真人          # bạn đã có file dịch: không tra, không gắn link người khác
+```
+Tra trên truyenfull.live, truyenhoan.com, wetruyen.com, metruyenchu.com.vn: đọc robots.txt, giãn 3 giây mỗi lượt, không đăng nhập, gặp chặn thì bỏ trang đó. **Chỉ lưu link, số chương, tình trạng, độ tin cậy; không tải hay chép nội dung.** Trang chặn bot hoặc máy không vào được thì không tra, không né. "Chưa thấy" chỉ có nghĩa là chưa thấy trên các trang này; bản "convert" và bản dịch người cũng không được phân biệt.
+
+`handoff` tự tra trước khi đề xuất (`--no-check` để bỏ); đề xuất ở `/admin/proposals` ghi "ĐÃ CÓ BẢN DỊCH: ..." kèm link. Kết quả nằm ở bảng SQLite `translations` (mỗi truyện một JSON, xem `TranslationCheck` trong `models.py`). Link xếp theo số chương; link "low" (trùng tên, khác tác giả) không bao giờ vào đề xuất hay trả lời.
+
 ## Lấy chữ từ video và dựng video (cài một lần)
 ```
 pip install -e .[dev,asr,tts]

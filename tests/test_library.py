@@ -88,7 +88,7 @@ def test_cli_links_and_handoff_jsonl(tmp_path, monkeypatch):
     r = CliRunner().invoke(app, ["links"])
     assert r.exit_code == 0 and "translated 120 chương https://web.test/truyen/dau-pha-7" in r.output and "in_library" in r.output
     assert "not_in_library" in r.output
-    r = CliRunner().invoke(app, ["handoff", "--jsonl", str(tmp_path / "p.jsonl")])
+    r = CliRunner().invoke(app, ["handoff", "--jsonl", str(tmp_path / "p.jsonl"), "--no-check"])   # test không gọi mạng
     assert r.exit_code == 0, r.output
     [line] = (tmp_path / "p.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(line)["source_url"] == "https://p/3"

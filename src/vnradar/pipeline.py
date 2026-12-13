@@ -199,7 +199,7 @@ def step_handoff(store: Store, outbox: Path) -> int:
         for idea in store.ideas_of(v.key):
             m = store.match_of(idea.key)
             if m:
-                enqueue_proposal(m, outbox, idea)
+                enqueue_proposal(m, outbox, idea, store.translation_of(m.title_zh, idea.title_vi))
                 n += 1
         v.stage = Stage.HANDED_OFF
         store.save(v)

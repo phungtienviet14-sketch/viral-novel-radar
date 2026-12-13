@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
-from .models import NovelIdea, SourceMatch, Stage, Unmatched, Video
+from .models import NovelIdea, SourceMatch, Stage, TranslationCheck, Unmatched, Video
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS videos(key TEXT PRIMARY KEY, stage TEXT NOT NULL, data TEXT NOT NULL);
@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS matches(idea_key TEXT PRIMARY KEY, data TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS unmatched(idea_key TEXT PRIMARY KEY, status TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS unmatched_status ON unmatched(status);
 CREATE TABLE IF NOT EXISTS aliases(title_key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS translations(novel_key TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS drafts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, video_key TEXT NOT NULL,
   target_id TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
@@ -121,6 +122,27 @@ class Store:
     def alias_of(self, title_key: str) -> SourceMatch | None:
         r = self.db.execute("SELECT data FROM aliases WHERE title_key=?", (title_key,)).fetchone()
         return SourceMatch(**json.loads(r["data"])) if r else None
+
+    # ---- bản dịch tiếng Việt đã có trên trang khác ----
+    def save_translation(self, c: TranslationCheck) -> None:
+        self.db.execute("INSERT OR REPLACE INTO translations VALUES(?,?)", (c.novel_key, c.model_dump_json()))
+        self.db.commit()
+
+    def translations(self) -> list[TranslationCheck]:
+        rows = self.db.execute("SELECT data FROM translations ORDER BY novel_key").fetchall()
+        return [TranslationCheck(**json.loads(r["data"])) for r in rows]
+
+    def translation_of(self, title_zh: str = "", title_vi: str | None = None) -> TranslationCheck | None:
+        """Theo tên Trung trước; không có thì theo tên Việt (bỏ dấu, không phân biệt hoa thường)."""
+        if title_zh:
+            r = self.db.execute("SELECT data FROM translations WHERE novel_key=?", (title_zh.strip(),)).fetchone()
+            if r:
+                return TranslationCheck(**json.loads(r["data"]))
+        key = " ".join((title_vi or "").casefold().split())
+        if not key:
+            return None
+        return next((c for c in self.translations() if " ".join(c.title_vi.casefold().split()) == key
+                     and (not title_zh or not c.title_zh)), None)
 
     # ---- drafts ----
     def add_draft(self, kind: str, video_key: str, text: str, target_id: str = "", now: datetime | None = None) -> int | None:

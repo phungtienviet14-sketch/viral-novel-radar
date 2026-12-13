@@ -74,6 +74,32 @@ class SourceMatch(BaseModel):
     method: str = "name"      # name: khớp tên Trung đoán; hanviet / hanviet+llm: tra Hán Việt ngược trong danh mục
 
 
+class TranslationLink(BaseModel):
+    """Một bản dịch tiếng Việt công khai trên trang KHÁC. Chỉ link và siêu dữ liệu, không lưu nội dung."""
+    site: str
+    url: str
+    title: str
+    author: str = ""
+    chapters: int | None = None
+    state: str = "unknown"                 # full | ongoing | unknown
+    confidence: str = "medium"             # high | medium | low (low: trùng tên nhưng khác tác giả)
+    score: float = Field(0.0, ge=0, le=1)  # độ giống tên
+
+
+class TranslationCheck(BaseModel):
+    """Kết quả tra "truyện này đã có bản dịch chưa", một dòng mỗi truyện (bảng `translations`)."""
+    novel_key: str                         # tên Trung; chưa biết thì "vi:<tên Việt bỏ dấu>"
+    title_vi: str = ""
+    title_zh: str = ""
+    author_vi: str = ""
+    status: str                            # found | not_found | owned (người dùng có file) | unchecked (không trang nào đọc được)
+    links: list[TranslationLink] = Field(default_factory=list)   # xếp sẵn: đầy đủ nhất đứng đầu
+    sites_checked: list[str] = Field(default_factory=list)
+    sites_failed: dict[str, str] = Field(default_factory=dict)   # trang -> lý do
+    checked_at: datetime | None = None
+    note: str = ""
+
+
 class Unmatched(BaseModel):
     """Ý tưởng chưa tìm được truyện gốc: nằm trong hàng chờ duyệt thay vì biến mất.
     reason: no_title | no_index | not_in_catalog | ambiguous | llm_declined."""
