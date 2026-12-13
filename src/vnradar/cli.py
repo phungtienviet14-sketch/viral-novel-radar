@@ -157,7 +157,7 @@ def match(use_llm: bool = typer.Option(False, help="Cho DeepSeek CHỌN trong �
 
 def _rows(s: Settings) -> list:
     try:
-        return load_source_rows(Path(s.catalog), Path(s.index))
+        return load_source_rows(Path(s.catalog), Path(s.index), Path(s.characters))
     except FileNotFoundError as e:
         raise typer.BadParameter(str(e))
 
@@ -242,6 +242,68 @@ def index_titles(out: Path = typer.Option(Path("data/catalog.titles.jsonl")), ba
     rows = translate_titles(load_rows(Path(s.catalog)), llm, batch)
     dump_rows(rows, out)
     typer.echo(f"đã dịch {sum(bool(r.title_vi) for r in rows)}/{len(rows)} tên -> {out} (đặt VNR_CATALOG trỏ vào file này nếu muốn dùng)")
+
+
+@app.command()
+def characters(max_cost_usd: float = typer.Option(..., help="Trần chi tiêu, USD, cộng dồn mọi lần chạy (sổ chi --ledger). Bắt buộc."),
+               preview: int = typer.Option(0, help="Chỉ làm N truyện ưu tiên nhất rồi in chi phí thật và ước tính phần còn lại."),
+               limit: int = typer.Option(0, help="Làm tối đa N truyện lần này (0 = tới khi hết danh mục hoặc chạm trần)."),
+               text: Path = typer.Option(None, help="JSONL {url, text}: phần đầu truyện xuất từ web dịch. Có đoạn văn thì tên được kiểm trong đoạn đó."),
+               out: Path = typer.Option(None, help="Mặc định VNR_CHARACTERS (data/characters.jsonl). Chạy lại thì làm tiếp."),
+               ledger: Path = typer.Option(Path("data/characters.cost.json"), help="Sổ chi: tổng tiền đã dùng cho bước này."),
+               allow_peak: bool = typer.Option(False, "--allow-peak", help="Cho chạy giờ cao điểm (giá gấp đôi)."),
+               model: str = typer.Option("deepseek-flash"),
+               batch: int = typer.Option(10, help="Số truyện không có đoạn văn hỏi chung một lượt."),
+               votes: int = typer.Option(2, help="Số lần hỏi độc lập cho truyện không có đoạn văn; chỉ giữ tên mọi lần đều nêu."),
+               excerpt_chars: int = typer.Option(4000, help="Số ký tự đầu truyện gửi đi."),
+               max_tokens: int = typer.Option(600),
+               price_in: float = typer.Option(0.15, help="USD / 1 triệu token input không trúng cache, giờ thấp điểm."),
+               price_in_hit: float = typer.Option(0.003, help="USD / 1 triệu token input trúng cache, giờ thấp điểm."),
+               price_out: float = typer.Option(0.6, help="USD / 1 triệu token output, giờ thấp điểm."),
+               peak_multiplier: float = typer.Option(2.0, help="Giờ cao điểm đắt gấp mấy lần.")):
+    """Lập kho tên nhân vật bằng DeepSeek (TỐN TIỀN, chạy tay). Có trần chi cứng, mặc định chỉ chạy giờ thấp điểm,
+    truyện viral nhất làm trước. Kết quả gắn vào danh mục khi khớp (`vnradar match`)."""
+    import httpx
+    from .llm import chat
+    from .source import characters as chars
+    s, st = _ctx()
+    if not s.deepseek_key:
+        raise typer.BadParameter("cần DEEPSEEK_API_KEY")
+    if max_cost_usd <= 0:
+        raise typer.BadParameter("--max-cost-usd phải lớn hơn 0")
+    now = chars.utc_now
+    if chars.is_peak(now()) and not allow_peak:
+        typer.echo("đang giờ cao điểm DeepSeek (giá gấp đôi): thứ Hai-thứ Sáu 01:00-04:00 và 06:00-10:00 UTC. "
+                   "Chạy lại sau, hoặc thêm --allow-peak.")
+        raise typer.Exit(2)
+    out = out or Path(s.characters)
+    book = chars.Ledger.open(ledger, max_cost_usd)
+    rows = chars.priority(_rows(s), chars.viral_views(st))
+    texts = chars.load_texts(text)
+    prices = chars.Prices(price_in, price_in_hit, price_out, peak_multiplier)
+    http = httpx.Client(timeout=120)
+    left_before = len([r for r in rows if r.url not in chars.done_urls(out)])
+    typer.echo(f"danh mục {len(rows)} truyện, còn {left_before} chưa làm, {len(texts)} truyện có đoạn văn; "
+               f"đã chi {book.spent_usd:.4f}/{max_cost_usd:.2f} USD")
+    rep = chars.run(rows, texts=texts, ledger=book, out=out, prices=prices, max_tokens=max_tokens, now=now,
+                    allow_peak=allow_peak, limit=preview or limit, batch=batch, votes=votes,
+                    excerpt_chars=excerpt_chars, model=model,
+                    llm_call=lambda p: chat(s.deepseek_key, p, http=http, model=model, max_tokens=max_tokens),
+                    progress=lambda r: typer.echo(f"  {r.works} truyện ({r.with_names} có tên), {r.calls} lượt gọi, "
+                                                  f"{r.spent_usd:.4f} USD") if r.works % 50 < 10 else None)
+    typer.echo(f"xong lần này: {rep.works} truyện, {rep.with_names} có tên, {rep.calls} lượt gọi, {rep.spent_usd:.4f} USD. "
+               f"Tổng sổ chi: {book.spent_usd:.4f}/{max_cost_usd:.2f} USD -> {ledger}")
+    if preview:
+        for title, cost in rep.per_work:
+            typer.echo(f"  {title}: {cost:.5f} USD")
+        if rep.works:
+            left = left_before - rep.works
+            avg = rep.spent_usd / rep.works
+            typer.echo(f"trung bình {avg:.5f} USD/truyện; {left} truyện còn lại ước {avg * left:.2f} USD "
+                       "(truyện có đoạn văn đắt hơn truyện chỉ có tên)")
+    reasons = {"budget": "chạm trần chi tiêu", "peak": "sang giờ cao điểm", "limit": "đủ số truyện yêu cầu"}
+    if rep.stopped in reasons:
+        typer.echo(f"dừng: {reasons[rep.stopped]}. Chạy lại cùng lệnh để làm tiếp (truyện đã làm được bỏ qua).")
 
 
 @app.command()

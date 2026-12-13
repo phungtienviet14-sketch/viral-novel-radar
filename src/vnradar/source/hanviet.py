@@ -94,6 +94,8 @@ class Row(NamedTuple):
     total_chapters: int = 0
     translated_chapters: int = 0
     web_url: str = ""
+    # Tên nhân vật (chữ Hán, cách nhau bởi khoảng trắng) từ kho tên `vnradar characters`; khớp như tên trong giới thiệu.
+    characters: str = ""
 
 
 def load_rows(path: Path) -> list[Row]:
@@ -103,19 +105,22 @@ def load_rows(path: Path) -> list[Row]:
             d = json.loads(line)
             rows.append(Row(d["title_zh"], d["site"], d["url"], d.get("author", ""), d.get("blurb", ""), d.get("title_vi", ""),
                             int(d.get("novel_id") or 0), int(d.get("total_chapters") or 0),
-                            int(d.get("translated_chapters") or 0), d.get("web_url") or ""))
+                            int(d.get("translated_chapters") or 0), d.get("web_url") or "", d.get("characters") or ""))
     return rows
 
 
-def load_source_rows(catalog: Path, index: Path) -> list[Row]:
+def load_source_rows(catalog: Path, index: Path, characters: Path | None = None) -> list[Row]:
     """Kho web dịch cộng chỉ mục nguồn rộng hơn (nếu có). Trùng URL thì giữ dòng của kho (có novel_id, giới thiệu);
-    truyện chỉ có ở chỉ mục thì chưa nằm trong thư viện nên sẽ thành đề xuất dịch."""
+    truyện chỉ có ở chỉ mục thì chưa nằm trong thư viện nên sẽ thành đề xuất dịch. Có file kho tên nhân vật thì gắn vào."""
     rows = load_rows(catalog) if catalog.exists() else []
     if index.exists():
         seen = {r.url for r in rows}
         rows += [r for r in load_rows(index) if r.url not in seen]
     if not rows:
         raise FileNotFoundError(f"không có truyện nào để tra: thiếu {catalog} và {index}")
+    if characters is not None and characters.exists():
+        from .characters import attach
+        rows = attach(rows, characters)
     return rows
 
 
@@ -191,7 +196,8 @@ class HanVietIndex:
                 if mt > ts:
                     ts, n = mt, len(set(vt) & set(tokens(r.title_vi)))
             hit = bool(at and r.author and align_score(at, r.author, self.readings)[0] >= 0.8)
-            ch = sum(name_in_text(nm, r.blurb, self.readings) for nm in names[:4]) if r.blurb else 0
+            known = f"{r.blurb} {r.characters}" if r.characters else r.blurb
+            ch = sum(name_in_text(nm, known, self.readings) for nm in names[:4]) if known else 0
             if ts < floor and not (hit and ch):
                 continue
             score = ts + (W_AUTHOR if hit else 0.0) + W_CHAR * min(ch, 2)
