@@ -77,12 +77,22 @@ Giọng đọc (`--engine`): `vieneu` (mặc định nếu đã cài, VieNeu-TTS
 ```
 vnradar web            # rồi mở http://127.0.0.1:8765  (đổi cổng: --port 9000)
 ```
-Một lệnh, không cần cài thêm gì, không gọi API nào và không tốn tiền. Năm trang (tiếng Việt):
-- **Tổng quan**: quota YouTube, lượt DeepSeek, số bài đã đăng so với hạn mức ngày (báo "gần hết"/"HẾT HẠN MỨC"), chi phí DeepSeek ước tính, chế độ dry-run, lịch sử 7 ngày, tỉ lệ khớp truyện gốc. Nút **DỪNG KHẨN CẤP** có ở mọi trang; đang dừng thì hiện băng đỏ và nút "Bật lại".
-- **Chờ duyệt ý tưởng**: ý tưởng chưa tìm được truyện gốc, kèm lý do và tối đa 5 ứng viên. Chọn ứng viên, nhập tay tên Trung + URL https, hoặc loại (dùng lại `resolve`/`alias`/`dismiss`; lần sau cùng tên Việt tự khớp).
-- **Nháp bình luận**: sửa, duyệt, từ chối nháp bình luận/trả lời.
-- **Nháp video**: xem, sửa, duyệt, từ chối kịch bản trong thư mục chờ đăng (`VNR_PUBLISH_DIR`, mặc định `data/publish`). Sửa kịch bản thì kiểm lại độ giống với transcript; không còn transcript hoặc độ giống cao thì phải tích ô xác nhận mới duyệt được.
-- **Video & ý tưởng**: video đã quét xếp theo view/giờ, ý tưởng rút ra và trạng thái khớp.
+Một lệnh, không cần cài thêm gì, không gọi API nào và không tốn tiền. Các trang (tiếng Việt):
+- **Link bản dịch**: mỗi truyện tìm được kèm link đọc bản dịch Việt có sẵn (số chương, đủ bộ hay đang ra) và video viral nguồn; link trùng tên khác tác giả ghi riêng, truyện bạn đã có file thì ghi "bạn đã có file dịch". Trang chỉ hiện kết quả đã tra bằng `vnradar translations`, không tự tra.
+- **Tổng quan**: truyện có link bản dịch, số video, video bị loại, ý tưởng, truyện đã khớp, đề xuất, việc chờ duyệt; truyện đã khớp và 10 video đang lên; quota, chi phí, chế độ dry-run; số liệu theo từng đợt quét.
+- **Video**: mọi video đã biết (nguồn, Shorts/video dài, lượt xem, xem/giờ, ngày), hạng viral riêng từng loại, ý tưởng và kết quả khớp; lọc theo nguồn, loại, trạng thái, đợt; tìm không dấu.
+- **Video bị loại**: lý do (phim, truyện tranh, truyện Việt…) và ai loại (bộ lọc lúc quét, bộ lọc hiện tại, nhãn thử nghiệm, người duyệt).
+- **Truyện tìm được**: gộp theo truyện: tên Việt, tên Trung, tác giả, thể loại, đã khớp/có ứng viên/chưa khớp, độ tin cậy, video nguồn.
+- **Chờ duyệt**: ý tưởng chưa tìm được truyện gốc, kèm lý do và tối đa 5 ứng viên. Chọn ứng viên, nhập tay tên Trung + URL https, hoặc loại (dùng lại `resolve`/`alias`/`dismiss`; lần sau cùng tên Việt tự khớp).
+- **Đề xuất dịch**: đề xuất đã ghi ra file (radar không biết web dịch đã nhận hay chưa).
+- **Bình luận**, **Video nháp**: sửa, duyệt, từ chối. Sửa kịch bản thì kiểm lại độ giống với transcript; không còn transcript hoặc độ giống cao thì phải tích ô xác nhận mới duyệt được. Thư mục chờ đăng là `VNR_PUBLISH_DIR`, mặc định `data/publish`.
+- **Quota & chi phí**, **Thử nghiệm**: quota YouTube và lượt DeepSeek theo ngày, chi phí đo được của các phép thử, kết quả E1–E5.
+
+**Số liệu của các lần chạy khác** (DB thử nghiệm, `data/experiments`, file `proposals*.jsonl`) chỉ hiện sau khi nhập:
+```
+vnradar import data/experiments <thư mục chứa các vnr.db hoặc proposals cũ>
+```
+Lệnh chỉ đọc file nguồn và ghi vào `data/history.db`. Kho này tách khỏi `vnr.db` nên `extract`/`ideas`/`handoff` không bao giờ chạy lại dữ liệu cũ, và không giữ transcript. Video bị bỏ lúc `discover` từ nay cũng được ghi vào đây.
 
 **Duyệt chỉ là đánh dấu "đã duyệt" trong SQLite. Trang này không đăng bình luận hay video, và không gọi YouTube/DeepSeek.** Đăng thật vẫn là lệnh riêng, mặc định dry-run.
 
