@@ -35,6 +35,8 @@ Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
 
 `.env` tự nạp từ thư mục đang chạy (không commit).
 
+**Tự cập nhật trên máy Windows:** `pwsh -File .\deploy\cd.ps1 install -WithWeb` một lần; sau đó mỗi lần `main` có bản mới đã qua CI, máy tự kéo về, kiểm và quay về bản cũ nếu hỏng. Xem [docs/CD.md](docs/CD.md).
+
 ## Lấy chữ từ video và dựng video (cài một lần)
 ```
 pip install -e .[dev,asr,tts]
