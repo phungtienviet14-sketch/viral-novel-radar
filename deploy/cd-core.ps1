@@ -74,6 +74,8 @@ function Get-CdState {
         updated_at    = ''
         bad_shas      = @()
         last_notice   = ''
+        pending       = $null   # việc đang chờ bạn (vd. duyệt nâng cơ sở dữ liệu)
+        last_backup   = ''
     }
     if (-not (Test-Path $Ctx.StatePath)) { return [pscustomobject]$default }
     try {
@@ -302,6 +304,8 @@ function Show-CdStatus {
     Write-Host "Ghi chú    : $($state.message)"
     Write-Host "Bản đang chạy: $(Short $state.deployed_sha)   (cập nhật lúc $($state.updated_at))"
     Write-Host "Tạm dừng   : $(if (Test-Path $Ctx.PausePath) { 'CÓ' } else { 'không' })"
+    if ($state.pending) { Write-Host "Đang chờ bạn: $($state.pending | ConvertTo-Json -Compress)" }
+    if ($state.last_backup) { Write-Host "Sao lưu gần nhất: $($state.last_backup)" }
     if (Test-Path $Ctx.LogPath) {
         Write-Host "`n$Lines dòng log cuối ($($Ctx.LogPath)):"
         Get-Content $Ctx.LogPath -Tail $Lines -Encoding utf8
