@@ -260,7 +260,8 @@ def find_source_hv(idea: NovelIdea, index: HanVietIndex, llm: Callable[[str], st
     if best is None:
         return None
     return SourceMatch(idea_key=idea.key, title_zh=best.row.title_zh, source_site=best.row.site,
-                       source_url=best.row.url, score=min(1.0, best.score), method=method)
+                       source_url=best.row.url, score=min(1.0, best.score), method=method,
+                       title_score=best.title_score, author_hit=best.author_hit, char_hits=best.char_hits)
 
 
 TITLE_PROMPT = (

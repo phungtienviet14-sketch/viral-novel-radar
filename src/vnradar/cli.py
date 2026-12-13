@@ -27,7 +27,9 @@ from .handoff.translator import proposal_rows, write_proposals_jsonl
 import json
 from .models import SourceMatch
 from .source.hanviet import HanVietIndex, Readings, dump_rows, evaluate, load_rows, load_source_rows, title_key, translate_titles
+from .solutions import BadURL, Catalog, export_rows, linked_targets, solve_url, ytdlp_metadata
 from .store import Store, utcnow
+from datetime import datetime, timezone
 
 # Windows: khi stdout bị chuyển vào file/pipe, Python dùng cp1252 và sập lúc in tiếng Việt/chữ Hán.
 for _stream in (sys.stdout, sys.stderr):
@@ -167,6 +169,81 @@ def _hv(s: Settings) -> HanVietIndex:
     if not uni.exists():
         raise typer.BadParameter(f"thiếu {uni}: tải Unihan.zip từ unicode.org, giải nén Unihan_Readings.txt (và Unihan_Variants.txt)")
     return HanVietIndex(_rows(s), Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt")))
+
+
+def _catalog(s: Settings) -> tuple:
+    """(Catalog, CatalogIndex, sig) để giải và xuất kết quả; thiếu danh mục thì vẫn chạy, chỉ là không khớp được."""
+    try:
+        rows = load_source_rows(Path(s.catalog), Path(s.index), Path(s.characters))
+    except FileNotFoundError as e:
+        typer.echo(f"(không có danh mục: {e})", err=True)
+        rows = []
+    uni = Path(s.unihan)
+    hv = HanVietIndex(rows, Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt"))) if rows and uni.exists() else None
+    idx = CatalogIndex([(r.title_zh, r.site, r.url) for r in rows])
+    return Catalog(rows, hv), idx, catalog_sig(idx.rows) if rows else ""
+
+
+@app.command()
+def solve(url: str = typer.Argument(..., help="Link video YouTube hoặc TikTok."),
+          as_json: bool = typer.Option(False, "--json", help="In đúng một dòng JSON (khuôn mục 12.3 của web) ra stdout."),
+          use_llm: bool = typer.Option(False, "--llm", help="Cho DeepSeek rút tên và chọn trong ứng viên (tốn tiền: cần chủ hệ thống đồng ý)."),
+          links: bool = typer.Option(False, "--links", help="Tra link bản dịch trên các trang dịch (chậm, theo robots.txt)."),
+          ocr: bool = typer.Option(True, help="Video không phụ đề, không lời đọc thì đọc chữ trên hình."),
+          fresh: bool = typer.Option(False, help="Giải lại dù video đã giải trước (khớp do người nhập vẫn giữ).")):
+    """Giải một video: video đã giải trước thì trả ngay; không thì đọc mô tả, chưa chắc mới lấy phụ đề / nghe / đọc chữ
+    trên hình rồi tra danh mục. Cầu nối của web (LOOKUP_SOLVER_CMD="vnradar solve --json") gọi lệnh này."""
+    s, st = _ctx()
+    cat, idx, sig = _catalog(s)
+    llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls)) if use_llm and s.deepseek_key else None
+    extractors = [captions_extractor, asr_extractor] + ([ocr_extractor] if ocr else [])
+
+    def find_links(store, v) -> None:
+        step_translations(store, linked_targets(store, v), Fetcher())
+
+    try:
+        row = solve_url(st, url, index=idx, cat=cat, extractors=extractors, fetch_meta=ytdlp_metadata, llm=llm, sig=sig, fresh=fresh,
+                        find_links=find_links if links else None)
+    except BadURL as e:
+        typer.echo(f"link không dùng được: {e}", err=True)
+        raise typer.Exit(2)
+    except QuotaExceeded as e:
+        typer.echo(f"dừng: {e}", err=True)
+        raise typer.Exit(3)
+    if as_json:
+        typer.echo(json.dumps(row, ensure_ascii=False))
+        return
+    typer.echo(f"{row['status']} ({row.get('confidence')}): {row.get('title_seen') or row['url']}")
+    for c in row["candidates"]:
+        typer.echo(f"  {c['score']:.2f} {c['title_zh']} {c.get('title_vi', '')} - {c.get('reason', '')}")
+        for x in c.get("links", [])[:3]:
+            typer.echo(f"      {x.get('chapters') or '?'} chương  {x['url']}")
+
+
+@app.command("export-solutions")
+def export_solutions(out: Path = typer.Option(Path("data/solutions.jsonl"), help="File JSONL cho `python -m app.lookup.bridge import` của web."),
+                     since: str = typer.Option("", help="Chỉ video lấy chữ (hoặc đăng) từ ngày này, YYYY-MM-DD."),
+                     every: bool = typer.Option(False, "--all", help="Xuất cả video đã xuất mà kết quả không đổi.")):
+    """Xuất video đã giải trước và link bản dịch thành JSONL để web nạp sẵn (người đọc dán link là có kết quả ngay).
+    Mặc định chỉ xuất video có kết quả mới hoặc đổi so với lần xuất trước. Không gọi mạng, không tốn tiền."""
+    s, st = _ctx()
+    when = None
+    if since:
+        try:
+            when = datetime.strptime(since, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise typer.BadParameter("--since phải là YYYY-MM-DD")
+    cat, _, _ = _catalog(s)
+    rows, sigs = export_rows(st, cat, since=when, changed_only=not every)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(out.suffix + ".tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    tmp.replace(out)
+    st.mark_exported(sigs)        # chỉ đánh dấu sau khi file đã ghi xong
+    by: dict[str, int] = {}
+    for r in rows:
+        by[r["status"]] = by.get(r["status"], 0) + 1
+    typer.echo(f"{len(rows)} video -> {out}  " + ", ".join(f"{k} {v}" for k, v in sorted(by.items())))
 
 
 @app.command()
