@@ -1,5 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
+import os
 import shutil
 import sys
 import typer
@@ -7,8 +8,12 @@ from .comment.moderation import DraftQueue
 from .config import Settings, load_env
 from .discover.manual import from_urls
 from .discover.youtube import YouTube
+from .extract.ocr import available as ocr_available, ocr_extractor
 from .extract.transcript import asr_extractor, captions_extractor
 from .llm import deepseek_llm
+from .publish.package import rebuild_video, write_package
+from .publish.render import default_tts
+from .publish.script import write_script
 from .pipeline import (catalog_sig, dismiss, resolve_manual, step_discover, step_extract, match_states, step_handoff, step_ideas,
                        step_match, unmatched_stats)
 from .quota import QuotaGuard
@@ -55,12 +60,13 @@ def add_urls(file: Path):
 
 
 @app.command()
-def extract():
-    """Lấy phụ đề (yt-dlp); không có thì ASR nếu đã cài faster-whisper."""
-    _, st = _ctx()
-    if not shutil.which("yt-dlp"):
-        raise typer.BadParameter("không thấy yt-dlp trên PATH (kích hoạt venv hoặc pip install yt-dlp)")
-    typer.echo(f"đã lấy text: {step_extract(st, [captions_extractor, asr_extractor])}")
+def extract(ocr: bool = typer.Option(True, help="Video không phụ đề, không lời đọc thì đọc chữ trên hình (cần tesseract).")):
+    """Lấy phụ đề (yt-dlp); không có thì ASR local (cài [asr]); không có lời đọc thì OCR."""
+    s, st = _ctx()
+    extractors = [captions_extractor, asr_extractor] + ([ocr_extractor] if ocr else [])
+    typer.echo(f"đã lấy text: {step_extract(st, extractors)}")
+    if ocr and not ocr_available():
+        typer.echo("(chưa có tesseract hoặc ffmpeg trên PATH: bỏ qua bước OCR)")
 
 
 @app.command()
@@ -177,6 +183,50 @@ def links(min_chapters: int = 20):
         link, n = state.link_for_reply(min_chapters)
         note = f"{state.state} {n} chương {link or state.web_url}".strip()
         typer.echo(f"{k}: {m.title_zh} -> {note}")
+
+
+@app.command()
+def video(idea_key: str = typer.Argument("", help="Mã ý tưởng; bỏ trống để xem danh sách."),
+          url: str = typer.Option("", help="Link truyện trên web của bạn (ghim bình luận)."),
+          chapters: int = typer.Option(0, help="Số chương đã dịch; cần đủ 20 mới làm gói đăng."),
+          preview: bool = typer.Option(False, help="Dựng bản xem thử dù truyện chưa đủ chương."),
+          engine: str = typer.Option("auto", help="Giọng đọc: auto, vieneu, piper."),
+          rebuild: str = typer.Option("", help="Dựng lại video của gói đã có (mã thư mục trong data/publish).")):
+    """Viết kịch bản riêng (DeepSeek), kiểm độ giống, dựng video dọc 9:16 vào data/publish. KHÔNG đăng gì."""
+    s, st = _ctx()
+    root = Path(os.environ.get("VNR_PUBLISH_DIR", "data/publish"))
+    missing = [x for x in ("ffmpeg", "ffprobe") if not shutil.which(x)]
+    if missing:
+        raise typer.BadParameter(f"không thấy {', '.join(missing)} trên PATH")
+    tts = default_tts(engine)
+    if rebuild:
+        d = root / Path(rebuild).name
+        if not (d / "meta.json").exists():
+            raise typer.BadParameter(f"không có gói {d}")
+        v = st.get(json.loads((d / "meta.json").read_text(encoding="utf-8"))["idea_key"].rsplit("#", 1)[0])
+        try:
+            typer.echo(str(rebuild_video(d, tts, v.transcript if v else "")))
+        except ValueError as e:
+            raise typer.BadParameter(str(e))
+        return
+    if not idea_key:
+        for r in st.db.execute("SELECT DISTINCT video_key FROM ideas"):
+            for i in st.ideas_of(r["video_key"]):
+                typer.echo(f"{i.key}  {i.title_vi or i.title_zh_guess}")
+        return
+    video_key = idea_key.rsplit("#", 1)[0]
+    idea = next((i for i in st.ideas_of(video_key) if i.key == idea_key), None)
+    if idea is None:
+        raise typer.BadParameter("không có ý tưởng này (chạy `vnradar video` để xem danh sách)")
+    if not preview and (chapters < 20 or not url.startswith("https://")):
+        raise typer.BadParameter("gói đăng cần --url https và --chapters từ 20 trở lên; muốn xem trước thì thêm --preview")
+    if not s.deepseek_key:
+        raise typer.BadParameter("cần DEEPSEEK_API_KEY để viết kịch bản")
+    llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls), json_mode=False)
+    v = st.get(video_key)
+    script = write_script(idea, llm, reference=v.transcript if v else "")
+    d = write_package(root, idea, script, url, chapters, tts=tts, preview=preview)
+    typer.echo(f"độ giống {script.overlap:.3f} -> {d}" + ("  (vượt ngưỡng: chưa dựng video, xem trên `vnradar web`)" if script.needs_review else f"  video: {d / 'video.mp4'}"))
 
 
 @app.command()

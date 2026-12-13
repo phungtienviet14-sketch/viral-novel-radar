@@ -163,7 +163,7 @@ def test_asr_downloads_audio_only_and_transcribes(tmp_path):
         (Path(cmd[cmd.index("-o") + 1]).parent / "audio.mp3").write_bytes(b"x")
         return subprocess.CompletedProcess(cmd, 0)
     assert asr_extractor("https://youtu.be/abc", runner, lambda p: "xin chào") == "xin chào"
-    assert "-x" in ran[0] and "duration<900" in ran[0]
+    assert "ba/b" in ran[0] and "duration<3600" in ran[0] and len(ran) == 1
     assert asr_extractor("https://evil.example/a", runner, lambda p: "x") is None
     def no_lib(p): raise ImportError("faster_whisper")
     assert asr_extractor("https://youtu.be/abc", runner, no_lib) is None      # chưa cài [asr]: bỏ qua, không sập
