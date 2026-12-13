@@ -13,13 +13,13 @@ Thiết kế: [docs/PLAN.md](docs/PLAN.md). Thiết kế tổng thể 3 hệ th�
 ```
 src/vnradar/
   discover/  YouTube API (điểm viral = view/giờ), TikTok = dán danh sách URL
-  extract/   phụ đề qua yt-dlp; không có thì ASR faster-whisper local (pip install -e .[asr])
+  extract/   phụ đề qua yt-dlp; không có thì ASR faster-whisper local; không có lời đọc thì OCR Tesseract
   ideas/     transcript -> nhiều NovelIdea (luật trước, DeepSeek sau, chia đoạn)
   source/    tra truyện gốc trong danh mục JSONL (cần tên Trung)
   handoff/   ghi đề xuất (tên file = sha256 của URL nguồn)
   comment/   hàng nháp bền, duyệt tay, hạn mức ngày, dry-run, dừng khẩn cấp
   reply/     nhận câu hỏi tên truyện, soạn trả lời; YouTube đọc qua API, TikTok làm tay
-  publish/   kịch bản + cổng độ giống + thư mục chờ đăng + dựng video 9:16 bằng ffmpeg và TTS piper local (cần cài piper + ffmpeg)
+  publish/   kịch bản + cổng độ giống + thư mục chờ đăng + dựng video 9:16 (giọng đọc local + ffmpeg)
   web.py     trang quản lý cục bộ (xem dưới), chỉ thư viện chuẩn
   store.py   SQLite: videos, ideas, matches, drafts, rate_log, account_state
 ```
@@ -29,7 +29,7 @@ src/vnradar/
 pip install -e .[dev] && pytest
 cp .env.example .env
 vnradar index-source                # một lần (và thỉnh thoảng làm mới): chỉ mục tên truyện piaotia
-vnradar discover | extract | ideas | match | handoff [--jsonl F] | links | queue | approve <id> | stop | resume
+vnradar discover | extract | ideas | match | handoff [--jsonl F] | video | links | queue | approve <id> | stop | resume
 ```
 **Lọc lúc quét:** radar chỉ cần truyện chữ, nên `discover` bỏ phim ngắn, review phim, hoạt hình, kể lại truyện tranh và truyện đời người Việt tự viết theo tiêu đề, tên kênh, mô tả và thẻ, rồi in ra những video đã bỏ. `--keep-all` để giữ hết. Luật nằm ở `discover/filter.py`.
 
@@ -37,9 +37,27 @@ vnradar discover | extract | ideas | match | handoff [--jsonl F] | links | queue
 
 ```
 `discover` mặc định chỉ lấy video 30 ngày gần đây (`--days`), ngưỡng viral 100 view/giờ (`--min-vph`; video truyện chữ thường đạt 100–900). `ideas --max-chunks N` giới hạn số lượt gọi DeepSeek mỗi video.
-`yt-dlp` cần cài riêng cho bước `extract`. Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
+Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
 
 `.env` tự nạp từ thư mục đang chạy (không commit).
+
+## Lấy chữ từ video và dựng video (cài một lần)
+```
+pip install -e .[dev,asr,tts]
+# ffmpeg và tesseract phải nằm trên PATH. Windows: winget install Gyan.FFmpeg ; scoop install tesseract
+# tải vie.traineddata (tessdata_fast) vào thư mục TESSDATA_PREFIX
+```
+`vnradar extract` thử lần lượt: phụ đề có sẵn, rồi nhận giọng nói (10 phút đầu, video dài thêm 3 phút cuối) bằng faster-whisper (mặc định `large-v3-turbo`, tải khoảng 1,6 GB ở lần đầu; `VNR_ASR_MODEL=small` nhanh hơn nhưng hay sai tên; video không phải tiếng Việt thì đặt `VNR_ASR_LANG=` rỗng), rồi OCR chữ trên hình (video dưới 10 phút, `--no-ocr` để tắt).
+
+```
+vnradar video                                   # liệt kê ý tưởng
+vnradar video "youtube:ID#0" --preview          # bản xem thử, truyện chưa đủ chương
+vnradar video "youtube:ID#0" --url https://... --chapters 25     # gói chờ đăng
+vnradar video --rebuild <mã thư mục>            # dựng lại sau khi sửa kịch bản trên trang quản lý
+```
+Kết quả nằm ở `data/publish/<mã>/video.mp4` (1080x1920). Kịch bản chỉ viết từ ý tưởng (tên, thể loại, tóm tắt tự viết), rồi so độ giống với transcript gốc; vượt 10% thì không dựng. **Lệnh không đăng gì**: bạn xem file rồi tự kéo thả vào YouTube Studio.
+
+Giọng đọc (`--engine`): `vieneu` (mặc định nếu đã cài, VieNeu-TTS v3 Turbo, Apache-2.0) hoặc `piper` (nhanh hơn, giọng vi_VN-vais1000, dữ liệu CC BY 4.0: ghi nguồn "VAIS1000" trong mô tả video).
 
 ## Trang quản lý (chạy cục bộ)
 ```

@@ -1,7 +1,10 @@
 from __future__ import annotations
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 def load_env(path: str = ".env") -> None:
@@ -13,7 +16,11 @@ def load_env(path: str = ".env") -> None:
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
+            k, v = k.strip(), v.strip()
+            if k.endswith("_API_KEY") and v and os.environ.get(k) not in (None, v):
+                # không in giá trị: chỉ nhắc rằng key trong .env đang bị biến môi trường che (dễ gây lỗi 401 khó hiểu)
+                log.warning("biến môi trường %s khác với %s: đang dùng biến môi trường", k, path)
+            os.environ.setdefault(k, v)
 
 
 @dataclass

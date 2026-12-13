@@ -20,6 +20,6 @@ Tự động đăng bình luận kèm link vào video người khác trái đi�
 
 ## Trạng thái
 Đã làm (có test giả lập): quét YouTube theo view/giờ, URL TikTok dán tay, phụ đề yt-dlp, ý tưởng (luật + DeepSeek, nhiều truyện/video), tra truyện gốc, đề xuất ổn định, hàng nháp bền, nhận câu hỏi tên truyện, kịch bản + kiểm độ giống.
-Đã thêm: ASR faster-whisper local (tùy chọn), dựng video 9:16 bằng ffmpeg + TTS piper (đã test dựng thật với giọng giả).
+Đã thêm và chạy thật trên máy: ASR faster-whisper local, OCR Tesseract cho video chữ trên hình, lệnh `vnradar video` dựng video 9:16 với giọng VieNeu hoặc piper.
 Đã thêm (12/2026): chạy thử với khóa thật (số liệu trong TIM-TRUYEN-GOC.md), lọc phim/truyện tranh lúc quét, chỉ mục tên truyện piaotia (`vnradar index-source`).
 Chưa làm: đăng trả lời qua OAuth, Jev (chưa ai thử thật).
