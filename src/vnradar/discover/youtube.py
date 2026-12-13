@@ -26,7 +26,7 @@ class YouTube:
     def __init__(self, api_key: str, client: httpx.Client | None = None, quota: QuotaGuard | None = None,
                  max_age_days: int = 30, video_duration: str = ""):
         self.max_age_days = max_age_days
-        self.video_duration = video_duration       # "short" = API chỉ trả video dưới 4 phút (để tìm Shorts)
+        self.video_duration = video_duration       # "short" (<4 phút), "medium" (4–20), "long" (>20); "": mọi độ dài
         self.key, self.http, self.quota = api_key, client or httpx.Client(timeout=20), quota
         # Khóa đi trong header, không nằm trên URL: thông báo lỗi httpx in nguyên URL.
         self.auth = {"X-Goog-Api-Key": api_key}
@@ -49,7 +49,39 @@ class YouTube:
         self._spend(100)
         r = self.http.get(f"{API}/search", params=params, headers=self.auth)
         r.raise_for_status()
-        ids = [i["id"]["videoId"] for i in r.json().get("items", [])]
+        return self.videos([i["id"]["videoId"] for i in r.json().get("items", [])])
+
+    def uploads(self, channel_id: str, limit: int = 50) -> list[Video]:
+        """Video mới đăng của một kênh, mọi độ dài kể cả Shorts, qua danh sách tải lên (`UU...`). Rẻ hơn tìm kiếm
+        rất nhiều: 1 đơn vị cho mỗi 50 video. Kênh không có danh sách tải lên thì trả rỗng."""
+        after = datetime.now(timezone.utc) - timedelta(days=self.max_age_days) if self.max_age_days > 0 else None
+        ids: list[str] = []
+        page = ""
+        while len(ids) < limit:
+            params = {"part": "contentDetails", "playlistId": "UU" + channel_id[2:], "maxResults": 50}
+            if page:
+                params["pageToken"] = page
+            self._spend(1)
+            r = self.http.get(f"{API}/playlistItems", params=params, headers=self.auth)
+            if r.status_code == 404:
+                break
+            r.raise_for_status()
+            data = r.json()
+            old = 0
+            for it in data.get("items", []):
+                d = it["contentDetails"]
+                at = d.get("videoPublishedAt")
+                if after and at and datetime.fromisoformat(at.replace("Z", "+00:00")) < after:
+                    old += 1
+                    continue
+                ids.append(d["videoId"])
+            page = data.get("nextPageToken", "")
+            if old or not page:              # danh sách xếp mới trước: gặp video quá cũ là đủ
+                break
+        return self.videos(ids[:limit])
+
+    def videos(self, ids: list[str]) -> list[Video]:
+        """Siêu dữ liệu của tối đa 50 video (1 đơn vị quota)."""
         if not ids:
             return []
         self._spend(1)
@@ -62,7 +94,7 @@ class YouTube:
             published = sn.get("publishedAt")
             v = Video(platform=self.platform, video_id=it["id"],
                       url=f"https://www.youtube.com/watch?v={it['id']}",
-                      title=sn["title"], channel=sn.get("channelTitle", ""),
+                      title=sn["title"], channel=sn.get("channelTitle", ""), channel_id=sn.get("channelId", ""),
                       description=sn.get("description", ""), tags=sn.get("tags", []),
                       views=int(st.get("viewCount", 0)), likes=int(st.get("likeCount", 0)),
                       duration=parse_duration(it.get("contentDetails", {}).get("duration", "")),
@@ -71,3 +103,14 @@ class YouTube:
                 v.url = f"https://www.youtube.com/shorts/{v.video_id}"
             out.append(v)
         return out
+
+
+class ChannelUploads:
+    """Cho `step_discover` dùng danh sách tải lên của kênh như một lượt tìm: "từ khóa" là mã kênh."""
+    platform = "youtube"
+
+    def __init__(self, yt: YouTube):
+        self.yt = yt
+
+    def search(self, channel_id: str, limit: int = 50) -> list[Video]:
+        return self.yt.uploads(channel_id, limit)

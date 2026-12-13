@@ -37,6 +37,7 @@ class Settings:
     unihan: str = "data/Unihan_Readings.txt"
     index: str = "data/index.piaotia.jsonl"      # chỉ mục nguồn rộng hơn kho web dịch (`vnradar index-source`)
     characters: str = "data/characters.jsonl"   # kho tên nhân vật (`vnradar characters`)
+    genre_daily_calls: int = 1000               # ~0,35 USD/ngày khi chạm trần (giá ngoài giờ cao điểm)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -50,4 +51,5 @@ class Settings:
                    outbox=e("VNR_OUTBOX", "data/outbox"), catalog=e("VNR_CATALOG", "data/catalog.jsonl"),
                    unihan=e("VNR_UNIHAN", "data/Unihan_Readings.txt"),
                    index=e("VNR_INDEX", "data/index.piaotia.jsonl"),
-                   characters=e("VNR_CHARACTERS", "data/characters.jsonl"))
+                   characters=e("VNR_CHARACTERS", "data/characters.jsonl"),
+                   genre_daily_calls=int(e("VNR_GENRE_DAILY_CALLS", "1000")))
