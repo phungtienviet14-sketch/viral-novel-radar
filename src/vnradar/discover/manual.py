@@ -2,7 +2,7 @@
 import re
 from ..models import Video
 
-_TIKTOK = re.compile(r"^https://(?:www\.|vm\.)?tiktok\.com/(?:@[\w.\-]+/video/)?(\w+)")
+_TIKTOK = re.compile(r"^https://(?:www\.|m\.|vm\.|vt\.)?tiktok\.com/(?:@[\w.\-]+/video/)?(\w+)")
 
 
 def from_urls(urls: list[str]) -> list[Video]:

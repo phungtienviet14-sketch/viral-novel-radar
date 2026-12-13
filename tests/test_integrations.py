@@ -97,6 +97,13 @@ def test_tiktok_manual_urls():
     assert v.platform == "tiktok" and v.video_id == "7300000000000000000"
 
 
+def test_tiktok_share_links():
+    """Nút "Chia sẻ" trên điện thoại cho link rút gọn vt./vm.tiktok.com."""
+    videos = from_urls(["https://vt.tiktok.com/ZSabc123/", "https://vm.tiktok.com/ZSdef456/",
+                        "https://m.tiktok.com/@user/video/7300000000000000001", "https://vt.tiktok.com.evil.com/x/"])
+    assert [v.video_id for v in videos] == ["ZSabc123", "ZSdef456", "7300000000000000001"]
+
+
 def test_intent_rules_accept_unaccented_and_reject_noise():
     assert asks_novel_name("Truyện này tên gì vậy ad?") and asks_novel_name("cho xin link doc o dau")
     assert not asks_novel_name("Hay quá, cảm ơn bạn")
