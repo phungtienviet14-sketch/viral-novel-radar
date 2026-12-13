@@ -8,6 +8,9 @@ import httpx
 import pytest
 
 from vnradar.comment.moderation import DraftQueue
+from vnradar.ideas.extractor import description_hints
+from vnradar.models import Video
+from vnradar.pipeline import step_extract, step_ideas
 from vnradar.discover.manual import from_urls
 from vnradar.discover.youtube import YouTube, parse_duration
 from vnradar.extract.transcript import captions_extractor, vtt_to_text
@@ -315,3 +318,37 @@ def test_discover_keeps_both_kinds_with_their_own_floor_and_fills_old_duration()
     assert [v.video_id for v in added] == ["l"]          # Shorts 500/giờ chưa tới ngưỡng riêng; hai từ khóa không lặp
     assert st.get("youtube:old").duration == 40
     assert step_discover(Store(), D(), "a", only_kind="short") == 2
+
+
+# ---------- TikTok: tên truyện nằm ngay đầu mô tả, không có nhãn "Tên truyện:" ----------
+@pytest.mark.parametrize("description,title", [
+    ("Toàn Cầu Ngự Thú, Ta Có Thể Thấy Được Lộ Tuyến Tiến Hoá | YTB “ Truyện Hhn | Review Manhua #truyenhhn",
+     "Toàn Cầu Ngự Thú, Ta Có Thể Thấy Được Lộ Tuyến Tiến Hoá"),
+    ("Khi được gỡ bỏ xiềng xích anh đây tẩn hết 🤕👊 - Huyền Thoại Tái Xuất #manhwa #review", "Huyền Thoại Tái Xuất"),
+    ("Kẻ Hành Quyết - Full Bộ Miễn Phí Tại App G5 | Review Truyện", "Kẻ Hành Quyết"),
+    ("Thi Sinh Tử, Quỷ Khiêng Quan Tài . #truyenmoi #manhua", "Thi Sinh Tử, Quỷ Khiêng Quan Tài"),
+    ("Anh ta tưởng rằng nàng Elf ghét mình, nhưng thật ra nàng đang cứu anh ta. #dantruyen", None),
+    ("#manhwa #reviewtruyen", None),
+    ("REVIEW TRUYỆN HAY NHẤT HÔM NAY #xuhuong", None),
+])
+def test_tiktok_headline_is_a_title_hint(description, title):
+    assert description_hints(description, "tiktok") == ({"title_vi": title} if title else {})
+    assert description_hints(description) == {}          # YouTube: chỉ đọc dòng có nhãn
+
+
+def test_tiktok_links_take_metadata_when_it_can_be_read():
+    meta = Video(platform="tiktok", video_id="7457930654303407361", title="Ta Là Ai",
+                 url="https://www.tiktok.com/@a/video/7457930654303407361")
+    got = from_urls(["https://vt.tiktok.com/ZSabc123/", "https://vt.tiktok.com/ZSdef456/"],
+                    fetch=lambda u: meta if "abc" in u else None)
+    assert got[0] == meta
+    assert got[1].video_id == "ZSdef456"
+
+
+def test_tiktok_with_title_hint_but_no_speech_still_gets_an_idea(tmp_path):
+    st = Store(tmp_path / "v.db")
+    st.upsert(Video(platform="tiktok", video_id="1", url="https://www.tiktok.com/@a/video/1",
+                    description="Huyền Thoại Tái Xuất #manhwa"))
+    assert step_extract(st, [lambda u: None]) == 1
+    assert step_ideas(st, None) == 1
+    assert st.ideas_of("tiktok:1")[0].title_vi == "Huyền Thoại Tái Xuất"

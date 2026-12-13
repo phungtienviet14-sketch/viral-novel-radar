@@ -117,7 +117,8 @@ def import_cmd(paths: list[Path] = typer.Argument(..., help="File hoặc thư m�
 def add_urls(file: Path):
     """TikTok: nạp danh sách URL dán tay (mỗi dòng một URL)."""
     _, st = _ctx()
-    typer.echo(f"video mới: {sum(st.upsert(v) for v in from_urls(file.read_text(encoding='utf-8').splitlines()))}")
+    videos = from_urls(file.read_text(encoding='utf-8').splitlines(), fetch=ytdlp_metadata)
+    typer.echo(f"video mới: {sum(st.upsert(v) for v in videos)}")
 
 
 @app.command()

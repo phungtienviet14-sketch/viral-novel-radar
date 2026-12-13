@@ -77,6 +77,19 @@ tên ghi ngay trong mô tả) và radar bỏ lỡ. `add-urls` chỉ lưu địa 
 
 Thời gian: 32 phút cho 10 video, trong đó 15 phút là lần OCR quá giờ.
 
+### Đo lại sau khi radar đọc mô tả TikTok
+
+Chạy lại trên mô tả và lời đã lấy ở lần trên (không mở TikTok lần nữa). Tên truyện đứng đầu mô tả giờ được đọc:
+
+| Bước | Trước | Sau |
+|---|---|---|
+| Rút được tên truyện | 0/10 | **8/10** (bài ảnh không đọc được, 1 video mô tả là câu giật tít) |
+| Khớp tên Trung | 0/10 | 0/10, không chốt sai |
+
+Nút thắt còn lại là khớp tên: các tên này là bản **dịch nghĩa**, không phải phiên âm Hán Việt. Ví dụ "Toàn Cầu Ngự
+Thú, Ta Có Thể Thấy Được Lộ Tuyến Tiến Hoá" chính là 全球御兽我能看见进化路线, đã có trong chỉ mục piaotia mà radar
+chưa nối được.
+
 ## Việc nên làm trước, theo số liệu
 
 1. **Đọc tên truyện trong mô tả và bình luận**, cho cả video dài và TikTok. 3 video truyện chữ trượt có tên ngay trong mô tả
