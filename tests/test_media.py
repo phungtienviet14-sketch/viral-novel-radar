@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from vnradar.extract.ocr import merge_lines, ocr_extractor
+from vnradar.extract.ocr import confident_lines, merge_lines, ocr_extractor
 from vnradar.extract.transcript import asr_extractor, head_and_tail
 from vnradar.llm import deepseek_llm
 from vnradar.models import NovelIdea
@@ -18,6 +18,14 @@ def test_merge_lines_drops_repeats_and_noise():
     frames = ["Nam chính xuyên không\n|| ~ 12\nLOGO", "Nam chính xuyên không\nBị cả gia tộc coi thường",
               "Nam chính xuyén không\nBị cả gia tộc coi thường"]
     assert merge_lines(frames) == "Nam chính xuyên không Bị cả gia tộc coi thường"
+
+
+def test_ocr_keeps_only_confident_words():
+    head = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+    rows = [f"5\t1\t1\t1\t{line}\t{i}\t0\t0\t1\t1\t{conf}\t{word}"
+            for i, (line, conf, word) in enumerate([(1, 96, "Nam"), (1, 91, "chính"), (1, 12, "TIjÐ"), (2, 88, "trở"),
+                                                    (2, 75, "về")])]
+    assert confident_lines("\n".join([head, "4\t1\t1\t1\t1\t0\t0\t0\t1\t1\t-1\t", *rows])) == "Nam chính\ntrở về"
 
 
 def test_ocr_reads_frames_and_needs_enough_words():

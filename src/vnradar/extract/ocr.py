@@ -14,6 +14,7 @@ from .ytdlp import allowed, base_cmd
 
 log = logging.getLogger(__name__)
 MIN_OCR_WORDS = 15
+MIN_CONFIDENCE = 60          # tesseract chấm từng chữ 0-100; hình vẽ bị đọc nhầm thành chữ thường dưới ngưỡng này
 
 
 def available() -> bool:
@@ -37,10 +38,26 @@ def merge_lines(frames: list[str], similar: float = 0.8, window: int = 30) -> st
     return " ".join(kept)
 
 
+def confident_lines(tsv: str, min_conf: float = MIN_CONFIDENCE) -> str:
+    """Đầu ra TSV của tesseract -> các dòng chữ, chỉ giữ chữ đọc đủ chắc."""
+    lines: dict[tuple, list[str]] = {}
+    for row in tsv.splitlines()[1:]:
+        cols = row.split("\t")
+        if len(cols) < 12 or cols[0] != "5" or not cols[11].strip():
+            continue
+        try:
+            conf = float(cols[10])
+        except ValueError:
+            continue
+        if conf >= min_conf:
+            lines.setdefault(tuple(cols[1:5]), []).append(cols[11].strip())
+    return "\n".join(" ".join(words) for words in lines.values())
+
+
 def _tesseract(image: Path, runner: Callable = subprocess.run) -> str:
-    r = runner(["tesseract", str(image), "stdout", "-l", "vie", "--psm", "11"],
+    r = runner(["tesseract", str(image), "stdout", "-l", "vie", "--psm", "11", "tsv"],
                capture_output=True, timeout=60, check=False)
-    return (r.stdout or b"").decode("utf-8", errors="replace")
+    return confident_lines((r.stdout or b"").decode("utf-8", errors="replace"))
 
 
 def ocr_extractor(url: str, runner: Callable = subprocess.run, recognize: Callable[[Path], str] | None = None,
