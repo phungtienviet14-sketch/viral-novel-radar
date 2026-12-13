@@ -33,7 +33,7 @@ Radar ở `main` tại commit `ca150fe`, cơ sở dữ liệu riêng, chạy tr�
 | Đúng trong top 3 | chưa đo (radar chỉ trả một đáp án) | | ≥ 90% |
 
 Thời gian cho 20 video: lấy chữ 162 giây, rút ý tưởng 63 giây, khớp 6 giây, tra link 74 giây (khoảng 15 giây mỗi video).
-Số dư DeepSeek giảm từ 5,95 xuống 5,94 USD.
+Chi phí DeepSeek khoảng 0,01 USD cho cả 20 video.
 
 Bộ mẫu nhỏ: một video đổi kết quả làm tỷ lệ lệch 8 đến 14 điểm.
 
