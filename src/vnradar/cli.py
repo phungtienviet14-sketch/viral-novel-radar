@@ -6,6 +6,7 @@ import sys
 import typer
 from .comment.moderation import DraftQueue
 from .config import Settings, load_env
+from .discover.base import views_per_hour
 from .discover.manual import from_urls
 from .discover.youtube import YouTube
 from .extract.ocr import available as ocr_available, ocr_extractor
@@ -24,7 +25,7 @@ from .handoff.translator import proposal_rows, write_proposals_jsonl
 import json
 from .models import SourceMatch
 from .source.hanviet import HanVietIndex, Readings, dump_rows, evaluate, load_rows, load_source_rows, title_key, translate_titles
-from .store import Store
+from .store import Store, utcnow
 
 # Windows: khi stdout bị chuyển vào file/pipe, Python dùng cp1252 và sập lúc in tiếng Việt/chữ Hán.
 for _stream in (sys.stdout, sys.stderr):
@@ -40,23 +41,50 @@ def _ctx() -> tuple[Settings, Store]:
     return s, Store(s.db)
 
 
+QUERIES = ["truyện audio huyền huyễn tu tiên", "review truyện", "truyện ngôn tình", "truyện đam mỹ",
+           "review truyện tiên hiệp", "truyện xuyên không hệ thống"]
+KINDS = {"shorts": "short", "long": "long", "all": ""}
+
+
 @app.command()
-def discover(query: str = "truyện audio huyền huyễn tu tiên", limit: int = 20,
+def discover(query: list[str] = typer.Option(None, "--query", help="Từ khóa, lặp lại được; bỏ trống dùng bộ mặc định."),
+             limit: int = typer.Option(50, help="Số video mỗi lượt tìm (tối đa 50, cùng một giá quota)."),
+             kind: str = typer.Option("all", help="shorts (tối đa 3 phút), long, hoặc all."),
              days: int = typer.Option(30, help="Chỉ lấy video đăng trong N ngày (0 = mọi thời kỳ)."),
-             min_vph: float = typer.Option(100, help="Ngưỡng viral: view mỗi giờ."),
+             min_vph: float = typer.Option(100, help="Ngưỡng viral của video dài: view mỗi giờ."),
+             min_vph_short: float = typer.Option(100, help="Ngưỡng viral của Shorts: view mỗi giờ."),
              keep_all: bool = typer.Option(False, "--keep-all", help="Giữ cả phim, hoạt hình và truyện tranh.")):
-    """Quét YouTube (cần YOUTUBE_API_KEY; tốn ~101 đơn vị quota). Mặc định chỉ giữ video truyện chữ."""
+    """Quét YouTube (cần YOUTUBE_API_KEY), Shorts trước rồi tới video dài. Mỗi từ khóa một lượt tìm cho mỗi loại
+    (Google cho 100 lượt tìm/ngày). Mặc định chỉ giữ video truyện chữ."""
+    if kind not in KINDS:
+        raise typer.BadParameter("--kind phải là shorts, long hoặc all")
     s, st = _ctx()
     if not s.youtube_key:
         raise typer.BadParameter("thiếu YOUTUBE_API_KEY")
-    yt = YouTube(s.youtube_key, quota=QuotaGuard(st, "youtube_quota", s.youtube_daily_quota),
-                 max_age_days=days)
+    quota = QuotaGuard(st, "youtube_quota", s.youtube_daily_quota)
     skipped: list = []
-    n = step_discover(st, yt, query, limit, min_views_per_hour=min_vph, skipped=skipped,
-                      **({"skip": None} if keep_all else {}))
-    typer.echo(f"video mới: {n}; bỏ {len(skipped)} video không phải truyện chữ (--keep-all để giữ)")
+    added: list = []
+    seen: set = set()
+    # Lượt "short" xin API video dưới 4 phút; lượt "" không giới hạn thời lượng.
+    passes = {"shorts": ["short"], "long": [""], "all": ["short", ""]}[kind]
+    try:
+        for duration in passes:
+            yt = YouTube(s.youtube_key, quota=quota, max_age_days=days, video_duration=duration)
+            step_discover(st, yt, query or QUERIES, limit, min_views_per_hour=min_vph,
+                          min_views_per_hour_short=min_vph_short, skipped=skipped, added=added, seen=seen,
+                          only_kind=KINDS[kind], **({"skip": None} if keep_all else {}))
+    except QuotaExceeded as e:
+        typer.echo(f"dừng giữa chừng: {e}. Video đã quét được giữ lại.")
+    typer.echo(f"video mới: {len(added)}; bỏ {len(skipped)} video không phải truyện chữ (--keep-all để giữ)")
     for reason, v in skipped:
         typer.echo(f"  [{reason}] {v.title[:70]} ({v.channel})")
+    now = utcnow()
+    for label, k in (("Shorts", "short"), ("Video dài", "long")):
+        group = sorted((v for v in added if v.kind == k), key=lambda v: -views_per_hour(v, now))
+        if group:
+            typer.echo(f"{label} mới: {len(group)}, đứng đầu theo view/giờ:")
+            for i, v in enumerate(group[:10], 1):
+                typer.echo(f"  {i}. {views_per_hour(v, now):.0f}/giờ  {v.title[:70]}  {v.url}")
 
 
 @app.command("add-urls")
@@ -67,11 +95,14 @@ def add_urls(file: Path):
 
 
 @app.command()
-def extract(ocr: bool = typer.Option(True, help="Video không phụ đề, không lời đọc thì đọc chữ trên hình (cần tesseract).")):
+def extract(ocr: bool = typer.Option(True, help="Video không phụ đề, không lời đọc thì đọc chữ trên hình (cần tesseract)."),
+            kind: str = typer.Option("all", help="shorts, long hoặc all (Shorts luôn làm trước).")):
     """Lấy phụ đề (yt-dlp); không có thì ASR local (cài [asr]); không có lời đọc thì OCR."""
+    if kind not in KINDS:
+        raise typer.BadParameter("--kind phải là shorts, long hoặc all")
     s, st = _ctx()
     extractors = [captions_extractor, asr_extractor] + ([ocr_extractor] if ocr else [])
-    typer.echo(f"đã lấy text: {step_extract(st, extractors)}")
+    typer.echo(f"đã lấy text: {step_extract(st, extractors, only_kind=KINDS[kind])}")
     if ocr and not ocr_available():
         typer.echo("(chưa có tesseract hoặc ffmpeg trên PATH: bỏ qua bước OCR)")
 

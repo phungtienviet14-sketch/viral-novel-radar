@@ -13,6 +13,9 @@ class Stage(str, Enum):
     REJECTED = "rejected"
 
 
+SHORT_MAX_SECONDS = 180                  # YouTube Shorts dài tối đa 3 phút
+
+
 class Video(BaseModel):
     platform: str
     video_id: str
@@ -28,10 +31,21 @@ class Video(BaseModel):
     # Transcript của người khác chỉ giữ tạm để rút ý tưởng và kiểm độ giống; Store.purge_transcripts xóa sau N ngày.
     transcript: str = ""
     transcript_at: datetime | None = None
+    duration: int | None = None          # giây; None: nguồn không cho biết
 
     @property
     def key(self) -> str:
         return f"{self.platform}:{self.video_id}"
+
+    @property
+    def kind(self) -> str:
+        """"short", "long" hoặc "" (chưa rõ). API không nói video có phải Shorts không nên xếp theo thời lượng:
+        video ngang dưới 3 phút cũng tính là "short". URL có /shorts/ thì chắc chắn là "short"."""
+        if "/shorts/" in self.url:
+            return "short"
+        if not self.duration:
+            return ""
+        return "short" if self.duration <= SHORT_MAX_SECONDS else "long"
 
 
 class NovelIdea(BaseModel):

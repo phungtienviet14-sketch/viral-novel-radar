@@ -12,7 +12,7 @@ Thiết kế: [docs/PLAN.md](docs/PLAN.md). Thiết kế tổng thể 3 hệ th�
 
 ```
 src/vnradar/
-  discover/  YouTube API (điểm viral = view/giờ), TikTok = dán danh sách URL
+  discover/  YouTube API, Shorts và video dài tách riêng (điểm viral = view/giờ), TikTok = dán danh sách URL
   extract/   phụ đề qua yt-dlp; không có thì ASR faster-whisper local; không có lời đọc thì OCR Tesseract
   ideas/     transcript -> nhiều NovelIdea (luật trước, DeepSeek sau, chia đoạn)
   source/    tra truyện gốc trong danh mục JSONL (cần tên Trung)
@@ -36,7 +36,7 @@ vnradar discover | extract | ideas | match | handoff [--jsonl F] | video | links
 **Nguồn tra truyện gốc:** `match` dùng danh mục web dịch (`VNR_CATALOG`) cộng chỉ mục rộng hơn (`VNR_INDEX`, mặc định `data/index.piaotia.jsonl`) nếu đã dựng. `index-source` chỉ đọc tên, tác giả, link ở trang liệt kê, giãn 2 giây mỗi trang, không tải chương. Truyện khớp mà chưa có trong thư viện web dịch thì thành đề xuất.
 
 ```
-`discover` mặc định chỉ lấy video 30 ngày gần đây (`--days`), ngưỡng viral 100 view/giờ (`--min-vph`; video truyện chữ thường đạt 100–900). `ideas --max-chunks N` giới hạn số lượt gọi DeepSeek mỗi video.
+`discover` mặc định chỉ lấy video 30 ngày gần đây (`--days`), ngưỡng viral 100 view/giờ (`--min-vph`; video truyện chữ thường đạt 100–900). Nó quét nhiều từ khóa (`--query`, lặp lại được), tìm Shorts trước rồi tới video dài (`--kind shorts|long|all`). Mỗi video có `Video.kind` là `short` (tối đa 3 phút, hoặc URL `/shorts/`) hay `long`, có ngưỡng viral riêng (`--min-vph-short`) và được xếp hạng riêng theo từng loại. `extract --kind shorts` chỉ lấy chữ của Shorts. `ideas --max-chunks N` giới hạn số lượt gọi DeepSeek mỗi video.
 Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
 
 `.env` tự nạp từ thư mục đang chạy (không commit).
