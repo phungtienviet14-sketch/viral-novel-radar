@@ -6,6 +6,7 @@ import sys
 import typer
 from .comment.moderation import DraftQueue
 from .config import Settings, load_env
+from .discover import tiktok
 from .discover.base import views_per_hour
 from .discover.manual import from_urls
 from .discover.youtube import YouTube
@@ -119,6 +120,69 @@ def add_urls(file: Path):
     _, st = _ctx()
     videos = from_urls(file.read_text(encoding='utf-8').splitlines(), fetch=ytdlp_metadata)
     typer.echo(f"video mới: {sum(st.upsert(v) for v in videos)}")
+
+
+def _tiktok_profile(s: Settings) -> Path:
+    return Path(s.db).parent / "tiktok-profile"           # chứa cookie đăng nhập: nằm trong data/ (gitignore)
+
+
+@app.command("tiktok-login")
+def tiktok_login():
+    """Mở cửa sổ Edge riêng của radar để bạn tự đăng nhập TikTok (nên dùng tài khoản phụ), xong thì đóng cửa sổ."""
+    s, _ = _ctx()
+    try:
+        tiktok.open_login(_tiktok_profile(s))
+    except FileNotFoundError as e:
+        raise typer.BadParameter(str(e))
+    typer.echo("Đã mở Edge. Đăng nhập TikTok trong cửa sổ đó (quét mã QR là gọn nhất), rồi ĐÓNG cửa sổ trước khi quét.")
+
+
+@app.command("tiktok-scan")
+def tiktok_scan(max_videos: int = typer.Option(tiktok.MAX_VIDEOS, help="Trần video mới lấy mỗi ngày."),
+                max_pages: int = typer.Option(tiktok.MAX_PAGES, help="Trần số trang mở mỗi ngày."),
+                min_vph: float = typer.Option(100, help="Ngưỡng viral của video tìm được: view mỗi giờ.")):
+    """Đọc trang tìm kiếm, hashtag và kênh TikTok bằng Edge trên máy này (chỉ đọc, chậm, dừng khi gặp captcha).
+    Trái điều khoản của TikTok: tài khoản có thể bị hạn chế."""
+    s, st = _ctx()
+    skipped: list = []
+    try:
+        with tiktok.EdgeBrowser(_tiktok_profile(s)) as browser:
+            r = tiktok.run_scan(st, browser, skipped=skipped, max_videos=max_videos, max_pages=max_pages, min_vph=min_vph)
+    except ImportError:
+        raise typer.BadParameter('thiếu Playwright: pip install -e ".[tiktok]"')
+    except Exception as e:
+        typer.echo(f"không mở được Edge (cửa sổ đăng nhập còn mở?): {str(e).splitlines()[0] if str(e) else type(e).__name__}")
+        raise typer.Exit(1)
+    hist = History(history_path(s.db))
+    hist.add_skipped(skipped)
+    hist.close()
+    typer.echo(f"TikTok: mở {r['pages']} trang, đọc {r['read']} video, thêm {r['added']} video vào hàng đợi, "
+               f"bỏ {r['skipped']} video không phải truyện chữ")
+    if r["note"]:
+        typer.echo(r["note"])
+    if not r["ok"]:
+        raise typer.Exit(1)
+
+
+@app.command("tiktok-resume")
+def tiktok_resume():
+    """Cho quét TikTok lại sau khi đã dừng vì captcha/cảnh báo (tự mở TikTok kiểm tra trước)."""
+    _, st = _ctx()
+    st.set_flag(tiktok.PAUSED, "")
+    typer.echo("đã bỏ tạm dừng quét TikTok")
+
+
+@app.command("tiktok-channels")
+def tiktok_channels(add: list[str] = typer.Argument(None, help="@tên hoặc link kênh để thêm; bỏ trống để xem danh sách.")):
+    """Danh sách kênh TikTok review truyện được theo dõi (sửa/xóa ở trang quản lý, mục TikTok)."""
+    _, st = _ctx()
+    if add:
+        good, bad = tiktok.parse_channels("\n".join([st.get_flag(tiktok.CHANNELS), *add]))
+        st.set_flag(tiktok.CHANNELS, "\n".join(good))
+        for line in bad:
+            typer.echo(f"không đọc được: {line}")
+    names = tiktok.channels(st)
+    typer.echo(f"{len(names)} kênh: " + ", ".join(f"@{n}" for n in names))
 
 
 @app.command()

@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from . import dashboard, web_pages
 from .comment.moderation import POSTING_KINDS, DraftQueue
 from .config import Settings
+from .discover import tiktok
 from .history import History, history_path
 from .pipeline import dismiss, resolve_manual, unmatched_stats
 from .publish.similarity import ngram_overlap
@@ -40,7 +41,7 @@ DRAFT_STATUS = {"pending": "chờ duyệt", "approved": "đã duyệt", "rejecte
 KIND = {"comment": "Bình luận", "reply": "Trả lời"}
 NAV = [("/", "Tổng quan"), ("/links", "Link bản dịch"), ("/videos", "Video"), ("/excluded", "Video bị loại"), ("/novels", "Truyện tìm được"),
        ("/review", "Chờ duyệt"), ("/proposals", "Đề xuất dịch"), ("/drafts", "Bình luận"), ("/packages", "Video nháp"),
-       ("/costs", "Quota & chi phí"), ("/experiments", "Thử nghiệm")]
+       ("/tiktok", "TikTok"), ("/costs", "Quota & chi phí"), ("/experiments", "Thử nghiệm")]
 PACKAGE_STATUS = {"pending_review": "chờ duyệt", "needs_review": "độ giống cao, cần xem kỹ", "approved": "đã duyệt",
                   "rejected": "đã từ chối", "preview": "bản xem thử (không đăng)"}
 
@@ -448,11 +449,55 @@ class App:
         if meta.get("has_video"):
             meta["video_stale"] = True        # file video cũ dựng từ kịch bản trước khi sửa: phải dựng lại
 
-    GET = {"/": page_home, "/links": page_links, "/videos": page_videos, "/excluded": page_excluded, "/novels": page_novels, "/review": page_review,
+    # ------------------------------------------------------------------ TikTok: danh sách kênh/từ khóa và trạng thái quét
+    def page_tiktok(self, st: Store, q: dict) -> Response:
+        out = ['<p class="muted">Radar chỉ đọc TikTok bằng Edge trên máy này: không đăng, không bình luận, không like, '
+               'không follow. Quét tự động vẫn trái điều khoản của TikTok nên tài khoản có thể bị hạn chế; '
+               'TikTok đổi giao diện thì có thể hỏng.</p>']
+        paused = st.get_flag(tiktok.PAUSED)
+        if paused:
+            out.append(card(f'<p class="msg err">{esc(paused)}</p><p>Mở TikTok bằng <code>vnradar tiktok-login</code>, '
+                            'kiểm tra tài khoản rồi mới cho quét lại.</p>'
+                            + self._form("/tiktok/resume", "<button>Cho quét lại</button>"), "Đang tạm dừng quét"))
+        try:
+            last = json.loads(st.get_flag(tiktok.LAST) or "{}")
+        except ValueError:
+            last = {}
+        if last:
+            out.append(card(f'<p>{esc(last.get("at"))}: mở {esc(last.get("pages"))} trang, đọc {esc(last.get("read"))} '
+                            f'video, thêm {esc(last.get("added"))} video vào hàng đợi, bỏ {esc(last.get("skipped"))} video '
+                            f'không phải truyện chữ.</p><p>{esc(last.get("note"))}</p>', "Lượt quét gần nhất"))
+        else:
+            out.append(card("<p>Chưa quét lần nào. Đăng nhập một lần bằng <code>vnradar tiktok-login</code>, "
+                            "rồi chạy <code>vnradar tiktok-scan</code>.</p>", "Lượt quét gần nhất"))
+        inner = ('<p><label>Kênh theo dõi, mỗi dòng một @tên hoặc link kênh<br>'
+                 f'<textarea name="channels" maxlength="{MAX_TEXT}" style="min-height:12rem">'
+                 f'{esc(st.get_flag(tiktok.CHANNELS))}</textarea></label></p>'
+                 '<p><label>Từ khóa và #hashtag để tìm, mỗi dòng một mục (để trống: dùng bộ mặc định)<br>'
+                 f'<textarea name="terms" maxlength="{MAX_TEXT}" style="min-height:9rem" '
+                 f'placeholder="{esc(chr(10).join(tiktok.DEFAULT_TERMS))}">{esc(st.get_flag(tiktok.TERMS))}</textarea></label></p>'
+                 '<button>Lưu</button>')
+        out.append(card(self._form("/tiktok/save", inner), f"Danh sách ({len(tiktok.channels(st))} kênh)"))
+        return self._page(st, "/tiktok", "TikTok", "".join(out), q)
+
+    def post_tiktok_save(self, st: Store, f: dict) -> Response:
+        names, bad = tiktok.parse_channels(f.get("channels", "")[:MAX_TEXT])
+        if bad:
+            return _redirect("/tiktok", f"Chưa lưu. Không đọc được dòng: {', '.join(bad[:5])[:200]}", True)
+        st.set_flag(tiktok.CHANNELS, "\n".join(names))
+        st.set_flag(tiktok.TERMS, "\n".join(x.strip() for x in f.get("terms", "")[:MAX_TEXT].splitlines() if x.strip()))
+        return _redirect("/tiktok", f"Đã lưu {len(names)} kênh.")
+
+    def post_tiktok_resume(self, st: Store, f: dict) -> Response:
+        st.set_flag(tiktok.PAUSED, "")
+        return _redirect("/tiktok", "Lượt quét sau sẽ chạy lại.")
+
+    GET = {"/tiktok": page_tiktok, "/": page_home, "/links": page_links, "/videos": page_videos, "/excluded": page_excluded, "/novels": page_novels, "/review": page_review,
            "/proposals": page_proposals, "/drafts": page_drafts, "/packages": page_packages, "/costs": page_costs,
            "/experiments": page_experiments}
     POST = {"/review/pick": post_review_pick, "/review/manual": post_review_manual, "/review/dismiss": post_review_dismiss,
-            "/drafts/act": post_drafts_act, "/packages/act": post_packages_act, "/stop": post_stop, "/resume": post_resume}
+            "/drafts/act": post_drafts_act, "/packages/act": post_packages_act, "/stop": post_stop, "/resume": post_resume,
+            "/tiktok/save": post_tiktok_save, "/tiktok/resume": post_tiktok_resume}
 
 
 def _int(v, default: int) -> int:

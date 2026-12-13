@@ -12,7 +12,7 @@ Thiết kế: [docs/PLAN.md](docs/PLAN.md). Thiết kế tổng thể 3 hệ th�
 
 ```
 src/vnradar/
-  discover/  YouTube API, Shorts và video dài tách riêng (điểm viral = view/giờ), TikTok = dán danh sách URL
+  discover/  YouTube API, Shorts và video dài tách riêng (điểm viral = view/giờ), TikTok = quét bằng Edge trên máy (`tiktok-scan`, xem docs/TIM-QUA-VIDEO.md) hoặc dán danh sách URL
   extract/   phụ đề qua yt-dlp; không có thì ASR faster-whisper local; không có lời đọc thì OCR Tesseract
   ideas/     transcript -> nhiều NovelIdea (luật trước, DeepSeek sau, chia đoạn)
   source/    tra truyện gốc trong danh mục JSONL (cần tên Trung)

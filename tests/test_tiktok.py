@@ -1,0 +1,180 @@
+"""Quét TikTok: trình duyệt giả, không mở mạng, không ngủ thật."""
+import json
+import random
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from vnradar.discover import tiktok
+from vnradar.models import Stage
+from vnradar.store import Store
+
+NOW = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
+
+
+def vid(n: int, age: timedelta = timedelta(days=1)) -> str:
+    return str((int((NOW - age).timestamp()) << 32) + n)
+
+
+def item(n, desc="Review truyện: Phàm Nhân Tu Tiên", views=100_000, handle="reviewer", age=timedelta(days=1)):
+    return {"id": vid(n, age), "desc": desc, "createTime": int((NOW - age).timestamp()),
+            "author": {"uniqueId": handle}, "stats": {"playCount": views}, "video": {"duration": 45}}
+
+
+class Fake:
+    def __init__(self, pages=None, warning=None, logged_in=True):
+        self.pages = pages if pages is not None else {}
+        self.warn, self.login = warning, logged_in
+        self.opened, self.url = [], ""
+
+    def logged_in(self):
+        return self.login
+
+    def open(self, url):
+        self.url = url
+        self.opened.append(url)
+
+    def scroll(self):
+        pass
+
+    def warning(self):
+        return self.warn
+
+    def videos(self):
+        return tiktok.videos_from(self.pages.get(self.url, []))
+
+
+def scan(st, browser, **kw):
+    kw.setdefault("sleep", lambda s: None)
+    return tiktok.run_scan(st, browser, rnd=random.Random(1), now=NOW, **kw)
+
+
+def only(st, term="review truyện", follow=""):
+    st.set_flag(tiktok.TERMS, term)
+    st.set_flag(tiktok.CHANNELS, follow)
+
+
+SEARCH = tiktok.target_url("search", "review truyện")
+
+
+def test_channel_names_accept_handles_and_links():
+    good, bad = tiktok.parse_channels("@Truyen.Hay\nhttps://www.tiktok.com/@abc_1/video/123?x=1\n\ntruyen.hay\n"
+                                      "https://evil.example/@abc\nhai chữ")
+    assert good == ["truyen.hay", "abc_1"]
+    assert bad == ["https://evil.example/@abc", "hai chữ"]
+
+
+def test_target_urls_are_read_only_pages():
+    assert tiktok.target_url("channel", "abc") == "https://www.tiktok.com/@abc"
+    assert tiktok.target_url("search", "#reviewtruyen") == "https://www.tiktok.com/tag/reviewtruyen"
+    assert tiktok.target_url("search", "a&b=1") == "https://www.tiktok.com/search/video?q=a%26b%3D1"
+
+
+def test_videos_from_reads_nested_json_and_ignores_other_objects():
+    payload = {"data": [{"type": 1, "item": item(1, desc="Truyện hay #reviewtruyen", views=5)}],
+               "user": {"id": "123", "desc": "không phải video"}}
+    [v] = tiktok.videos_from(payload)
+    assert v.url == f"https://www.tiktok.com/@reviewer/video/{v.video_id}"
+    assert (v.views, v.duration, v.tags, v.channel) == (5, 45, ["reviewtruyen"], "reviewer")
+    assert v.published_at == NOW - timedelta(days=1)
+
+
+def test_date_comes_from_the_video_id_when_the_page_does_not_say():
+    assert tiktok.posted_at(vid(1, timedelta(hours=3))) == NOW - timedelta(hours=3)
+
+
+@pytest.mark.parametrize("text,n", [("987", 987), ("12.3K", 12300), ("1,2M", 1_200_000), ("", 0), ("abc", 0)])
+def test_view_counts(text, n):
+    assert tiktok.count(text) == n
+
+
+@pytest.mark.parametrize("url,status,box,dialog", [
+    ("https://www.tiktok.com/search", 429, False, ""),
+    ("https://www.tiktok.com/captcha/x", 200, False, ""),
+    ("https://www.tiktok.com/login?next=1", 200, False, ""),
+    ("https://www.tiktok.com/search", 200, True, ""),
+    ("https://www.tiktok.com/search", 200, False, "Kéo thanh trượt để ghép hình"),
+])
+def test_captcha_and_warnings_stop(url, status, box, dialog):
+    assert tiktok.warning_of(url, status, box, dialog)
+
+
+def test_ordinary_page_has_no_warning():
+    assert tiktok.warning_of("https://www.tiktok.com/search/video?q=captcha", 200, False, "Chia sẻ video") is None
+
+
+def test_scan_saves_viral_novel_videos_into_the_same_queue():
+    st = Store()
+    only(st)
+    skipped: list = []
+    pages = {SEARCH: [item(1), item(2, views=3), item(3, desc="Review phim ngắn tổng tài #phim")]}
+    r = scan(st, Fake(pages), skipped=skipped)
+    assert (r["ok"], r["pages"], r["read"], r["added"]) == (True, 1, 3, 1)
+    assert [v.platform for v in st.by_stage(Stage.DISCOVERED)] == ["tiktok"]
+    assert [reason for reason, _ in skipped] == ["phim"]                  # cùng bộ lọc thể loại với YouTube
+    assert json.loads(st.get_flag(tiktok.LAST))["added"] == 1
+
+
+def test_channel_scan_keeps_only_new_videos_of_that_channel():
+    st = Store()
+    only(st, follow="@kenh")
+    url = tiktok.target_url("channel", "kenh")
+    pages = {url: [item(1, handle="kenh", views=3), item(2, handle="kenh", age=timedelta(days=90)),
+                   item(3, handle="kenhkhac")]}
+    browser = Fake(pages)
+    assert scan(st, browser, max_pages=1)["added"] == 1
+    assert browser.opened == [url]
+    assert scan(st, Fake(pages), max_pages=2)["added"] == 0               # đã có trong kho
+
+
+def test_captcha_pauses_until_a_person_resumes():
+    st = Store()
+    only(st)
+    browser = Fake({SEARCH: [item(1)]}, warning="TikTok hiện captcha")
+    r = scan(st, browser)
+    assert not r["ok"] and "captcha" in r["note"] and r["added"] == 0
+    again = Fake({SEARCH: [item(1)]})
+    assert not scan(st, again)["ok"] and again.opened == []
+    st.set_flag(tiktok.PAUSED, "")
+    assert scan(st, again)["added"] == 1
+
+
+def test_daily_caps_hold_across_runs():
+    st = Store()
+    only(st)
+    pages = {SEARCH: [item(n) for n in range(1, 10)]}
+    assert scan(st, Fake(pages), max_videos=4)["added"] == 4
+    second = Fake(pages)
+    r = scan(st, second, max_videos=4)
+    assert r["ok"] and r["added"] == 0 and second.opened == []
+
+
+def test_emergency_stop_and_missing_login_open_nothing():
+    st = Store()
+    only(st)
+    out = Fake(logged_in=False)
+    assert "đăng nhập" in scan(st, out)["note"] and out.opened == []
+    st.stop("thử")
+    b = Fake()
+    assert not scan(st, b)["ok"] and b.opened == []
+
+
+def test_pages_are_spaced_out_at_random():
+    st = Store()
+    st.set_flag(tiktok.TERMS, "a\nb\nc")
+    waits: list = []
+    scan(st, Fake(), max_pages=3, sleep=waits.append)
+    long_waits = [w for w in waits if w >= tiktok.BETWEEN_PAGES[0]]
+    assert len(long_waits) == 2 and len(set(long_waits)) == 2
+
+
+def test_nothing_readable_is_reported_as_broken():
+    st = Store()
+    only(st)
+    r = scan(st, Fake())
+    assert not r["ok"] and "giao diện" in r["note"] and not st.get_flag(tiktok.PAUSED)
+
+
+def test_plan_prefers_channels_not_seen_for_longest():
+    got = tiktok.plan(["t1", "t2"], ["a", "b", "c"], {"a": "2026-12-12", "b": "2026-12-01"}, 2, random.Random(0))
+    assert sorted(got)[0] == ("channel", "c") and len(got) == 2
