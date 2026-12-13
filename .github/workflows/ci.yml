@@ -1,12 +1,64 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Máy chạy thật là Windows: CD trên máy đó (deploy/cd.ps1) chỉ cập nhật khi MỌI job ở đây xanh
+# cho đúng commit của main, và bắt buộc có job "test".
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with: {persist-credentials: false}
       - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
+        with: {python-version: "3.12", cache: pip}
       - run: pip install -e .[dev]
       - run: ruff check .
       - run: pytest -q
+
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e .[dev]
+      - run: pytest -q
+        env:
+          PYTHONUTF8: "1"
+
+  deploy-scripts:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Pester + PSScriptAnalyzer cho script tự cập nhật
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable Pester | Where-Object Version -ge '5.5.0')) {
+            Install-Module Pester -MinimumVersion 5.5.0 -Force -Scope CurrentUser -SkipPublisherCheck
+          }
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          }
+          $issues = Invoke-ScriptAnalyzer -Path deploy -Recurse -Severity Error
+          $issues | Format-Table -AutoSize | Out-String | Write-Host
+          if ($issues) { throw "PSScriptAnalyzer: $($issues.Count) lỗi" }
+          $cfg = New-PesterConfiguration
+          $cfg.Run.Path = 'deploy'
+          $cfg.Run.Exit = $true
+          $cfg.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $cfg
