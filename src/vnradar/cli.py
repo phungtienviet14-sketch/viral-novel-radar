@@ -42,7 +42,8 @@ def _ctx() -> tuple[Settings, Store]:
 
 
 QUERIES = ["truyện audio huyền huyễn tu tiên", "review truyện", "truyện ngôn tình", "truyện đam mỹ",
-           "review truyện tiên hiệp", "truyện xuyên không hệ thống"]
+           "review truyện tiên hiệp", "truyện xuyên không hệ thống", "review truyện ngôn tình", "truyện audio ngắn",
+           "gợi ý truyện hay full"]
 KINDS = {"shorts": "short", "long": "long", "all": ""}
 
 
@@ -52,7 +53,7 @@ def discover(query: list[str] = typer.Option(None, "--query", help="Từ khóa, 
              kind: str = typer.Option("all", help="shorts (tối đa 3 phút), long, hoặc all."),
              days: int = typer.Option(30, help="Chỉ lấy video đăng trong N ngày (0 = mọi thời kỳ)."),
              min_vph: float = typer.Option(100, help="Ngưỡng viral của video dài: view mỗi giờ."),
-             min_vph_short: float = typer.Option(100, help="Ngưỡng viral của Shorts: view mỗi giờ."),
+             min_vph_short: float = typer.Option(20, help="Ngưỡng viral của Shorts: view mỗi giờ (Shorts truyện chữ hiếm khi quá 100)."),
              keep_all: bool = typer.Option(False, "--keep-all", help="Giữ cả phim, hoạt hình và truyện tranh.")):
     """Quét YouTube (cần YOUTUBE_API_KEY), Shorts trước rồi tới video dài. Mỗi từ khóa một lượt tìm cho mỗi loại
     (Google cho 100 lượt tìm/ngày). Mặc định chỉ giữ video truyện chữ."""

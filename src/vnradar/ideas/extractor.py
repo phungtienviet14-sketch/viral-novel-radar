@@ -20,8 +20,13 @@ PROMPT = (
     "không thì null hoặc []. premise: tóm tắt cốt truyện bằng lời của bạn, tối đa 60 từ, không trích nguyên văn "
     "transcript. confidence từ 0 đến 1. Đoạn này có kể cốt truyện mà không rõ tên thì vẫn trả một mục với "
     "title_vi = null. Phim đóng, phim truyền hình, kịch ngắn, game, đồ chơi không phải truyện thì trả "
-    '{{"novels":[]}}.\n\nTiêu đề video: {title}\n\nTranscript:\n{text}'
+    '{{"novels":[]}}.\n\nTiêu đề video: {title}\n\nMô tả do người đăng viết (tên truyện hay nằm ở đây hoặc trong '
+    'hashtag):\n{description}\n\nTranscript:\n{text}'
 )
+DESCRIPTION_CHARS = 600           # phần sau mô tả thường là lời kêu đăng ký kênh
+# Người đăng ghi nhãn "Tên truyện: ..." / "Tác phẩm: ..." trong tiêu đề hoặc mô tả: tên chắc, không tốn DeepSeek.
+_LABEL = re.compile(r"(?:tên (?:bộ )?truyện|tên tác phẩm|tác phẩm)[^:：\n.!?]{0,25}[:：]\s*([^\n•|#\[\]()]{3,80})", re.I)
+_NOT_A_TITLE = re.compile(r"https?:|bình luận|\bcmt\b|comment", re.I)
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 _RULES = [re.compile(r"《([^》]{2,40})》"), re.compile(r"truyện\s+[\"“]([^\"”]{2,60})[\"”]", re.I)]
 
@@ -49,6 +54,15 @@ def rule_titles(text: str) -> list[str]:
     return seen
 
 
+def labelled_titles(text: str) -> list[str]:
+    seen: list[str] = []
+    for m in _LABEL.findall(text):
+        t = m.strip(" \t-–—,;:\"“”'")
+        if len(t) >= 3 and not _NOT_A_TITLE.search(t) and t not in seen:
+            seen.append(t)
+    return seen
+
+
 def _norm(s: str | None) -> str:
     return re.sub(r"\W+", "", (s or "").lower())
 
@@ -63,8 +77,9 @@ def _parse(raw: str) -> list[dict]:
 
 
 def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | None = None,
-                  max_chunks: int = 4, title: str = "") -> list[NovelIdea]:
-    if not transcript.strip():
+                  max_chunks: int = 4, title: str = "", description: str = "") -> list[NovelIdea]:
+    labelled = labelled_titles(f"{title}\n{description}")
+    if not transcript.strip() and not labelled:
         return []
     found: list[dict] = []
     nameless: list[dict] = []      # có cốt truyện nhưng video không nói tên: giữ tối đa một để người duyệt
@@ -80,11 +95,13 @@ def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | N
         elif (item.get("premise") or "").strip():
             nameless.append(dict(item))
 
+    for t in labelled:
+        merge({"title_zh_guess": t, "confidence": 0.8} if _CJK.search(t) else {"title_vi": t, "confidence": 0.8})
     for t in rule_titles(transcript):
         merge({"title_zh_guess": t, "confidence": 0.5} if _CJK.search(t) else {"title_vi": t, "confidence": 0.5})
     if llm is not None:
         for chunk in chunk_text(transcript, max_chunks=max_chunks):
-            for it in _parse(llm(PROMPT.format(title=title, text=chunk))):
+            for it in _parse(llm(PROMPT.format(title=title, description=description[:DESCRIPTION_CHARS], text=chunk))):
                 merge(it)
     if not found and nameless:
         found = [max(nameless, key=lambda d: len(d["premise"]))]

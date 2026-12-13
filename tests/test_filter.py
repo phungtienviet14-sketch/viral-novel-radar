@@ -24,6 +24,9 @@ def vid(title, channel="Kênh", description="", tags=(), i="a"):
     (vid("Tổng tài mặt lạnh", description="#PhimNgan phim ngắn tổng tài"), "phim"),
     (vid("Hắc kỵ sĩ solo cả dị giới | REVIEW TRUYỆN | MANHWA"), "truyện tranh"),
     (vid("Kiếm sĩ cấp SSS", "Truyện Tranh Hay"), "truyện tranh"),
+    (vid("Review Toriko", "Zenko Review Anime"), "phim"),
+    (vid("Scrapbooking in my copy of Sunrise on the Reaping"), "ngoại ngữ"),
+    (vid("Top 5 #truyenhay #ngontinh", "abc"), None),
     # truyện chữ: giữ, kể cả khi mô tả nhồi từ khóa phim/truyện tranh của kênh
     (vid("Gả Thay Cho Tú Tài Điên", "Đọc Truyện Cho Bạn", "xem thêm phim ngắn"), None),
     (vid("Ta Kích Hoạt Hệ Thống", "Mỡ Mỡ Review", "bộ phim hoạt hình, truyện tranh hot", ["#reviewphim"]), None),
