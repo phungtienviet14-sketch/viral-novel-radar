@@ -49,12 +49,16 @@ def test_title_score_accepts_reorder_and_prefix_rejects_sequels():
     name = "Ta Có Thể Thấy Lộ Tuyến Tiến Hóa"
     assert tr.title_score([name], "Toàn Cầu Thú: Ta Có Thể Thấy Lộ Tuyến Tiến Hoá")[0] >= 0.95
     assert 0.75 <= tr.title_score([name], "Ta Có Thể Trông Thấy Tiến Hóa Lộ Tuyến")[0] < 0.95
+    for sequel in ("Đấu La Đại Lục II (Tuyệt Thế Đường Môn)", "Đấu La Đại Lục (Phần 2)", "Đấu La Đại Lục Ngoại Truyện"):
+        assert tr.title_score(["Đấu La Đại Lục"], sequel)[0] == 0, sequel
+    assert tr.title_score(["Đấu La Đại Lục II"], "Đấu La Đại Lục II")[0] == 1.0
 
 
 def test_author_decides_confidence_and_sorting_puts_most_complete_first():
     target = tr.Target("Núi Xanh", author_vi="Tác Giả A")
     assert tr.judge(target, tr.Listing("u", "Núi Xanh", "Tác Giả A"))[0] == "high"
     assert tr.judge(target, tr.Listing("u", "Núi Xanh", "Người Khác"))[0] == "low"
+    assert tr.judge(target, tr.Listing("u", "Núi Xanh", "Đang cập nhật"))[0] == "medium"   # chỗ trống, không phải tác giả khác
     assert tr.judge(tr.Target("Núi Xanh"), tr.Listing("u", "Núi Xanh"))[0] == "medium"       # tên ngắn, không rõ tác giả
 
     def link(chapters, confidence="high", state="full"):

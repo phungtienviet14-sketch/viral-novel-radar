@@ -178,10 +178,16 @@ def _forms(title: str) -> list[list[str]]:
     return [f for f in forms if f]
 
 
+# Dấu hiệu phần tiếp theo hoặc ngoại truyện. Không có "v", "vi", "x" vì trùng âm tiết tiếng Việt khi bỏ dấu.
+_SEQUEL = frozenset({"ii", "iii", "iv", "vii", "viii", "ix", "2", "3", "4", "5", "6", "7", "8", "9", "ngoai"})
+
+
 def title_score(names: list[str], candidate: str) -> tuple[float, int]:
     """(độ giống 0..1, số âm tiết của tên khớp). 1.0 trùng hẳn, 0.95 cùng chữ khác thứ tự; dưới 0.75 coi là khác."""
     best = (0.0, 0)
     for name in names:
+        if (set(tokens(name)) ^ set(tokens(candidate))) & _SEQUEL:   # xét cả phần trong ngoặc: "... (Phần 2)"
+            continue
         for a in _forms(name):
             for b in _forms(candidate):
                 if a == b:
@@ -201,7 +207,8 @@ def judge(target: Target, hit: Listing) -> tuple[str, float] | None:
     score, size = title_score(target.names, hit.title)
     if not score:
         return None
-    if target.author_vi and hit.author:
+    author_known = title_key(hit.author) not in ("", "dang cap nhat", "khong ro")
+    if target.author_vi and author_known:
         if title_key(target.author_vi) != title_key(hit.author):
             return "low", score          # trùng tên nhưng khác tác giả: để người xem, không đưa vào trả lời
         return "high", score
