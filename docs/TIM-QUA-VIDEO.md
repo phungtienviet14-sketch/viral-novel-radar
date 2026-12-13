@@ -42,3 +42,23 @@ Tên Trung do LLM tự đoán (khớp kiểu `name`) không bao giờ tự thàn
 ## Link bản dịch
 
 Lấy từ kết quả `vnradar translations` đã lưu. Bỏ link "độ tin thấp" (trùng tên, khác tác giả) và link không phải https. Xếp theo mục 6.4 bên web với những gì radar biết: độ đủ chương so với truyện gốc trước, rồi đủ bộ, rồi độ tin. Cờ bản quyền, kiểm link sống và bật/tắt trang do web làm; link ở trang chưa duyệt không hiện cho người đọc.
+
+## Quét TikTok bằng Edge (`vnradar tiktok-*`)
+
+TikTok không có API công khai để tìm video của người khác (Research API chỉ cho viện nghiên cứu được duyệt, Display API làm cho video của người đã cấp quyền). Radar đọc TikTok bằng Edge trên máy này, dùng một hồ sơ riêng trong `data/tiktok-profile`.
+
+```powershell
+.venv\Scripts\pip install -e ".[tiktok]"     # thêm Playwright, không tải trình duyệt
+.venv\Scripts\vnradar tiktok-login           # tự đăng nhập trong cửa sổ mở ra, rồi đóng cửa sổ
+.venv\Scripts\vnradar tiktok-scan            # một lượt quét
+```
+
+Kênh theo dõi và từ khóa sửa ở trang quản lý, mục TikTok (hoặc `vnradar tiktok-channels @ten`). Video lấy được vào `vnr.db` cùng hàng đợi với YouTube và qua cùng bộ lọc thể loại, sau đó `extract`, `ideas`, `match`, `export-solutions` xử lý như thường.
+
+Giới hạn cố định: chỉ mở trang tìm kiếm, hashtag, trang kênh và cuộn; tối đa 8 trang và 40 video mới mỗi ngày (theo ngày UTC); nghỉ ngẫu nhiên 30 đến 90 giây giữa hai trang; kênh theo dõi chỉ lấy video đăng trong 30 ngày, video tìm được phải đạt 100 lượt xem mỗi giờ. Gặp captcha, cảnh báo, mã 403/429 hoặc bị đưa về trang đăng nhập thì dừng và đứng yên tới khi bạn bấm "Cho quét lại" (hoặc `vnradar tiktok-resume`).
+
+Rủi ro, cần biết trước:
+
+- Đọc tự động trái điều khoản của TikTok: tài khoản có thể bị hạn chế hoặc khóa. Nên dùng tài khoản phụ.
+- Radar không che việc trình duyệt đang được điều khiển tự động (`navigator.webdriver` là true), nên TikTok có thể đòi captcha ngay từ lượt đầu. Khi đó radar dừng, không giải và không tìm cách lách.
+- TikTok đổi giao diện hoặc dữ liệu thì lượt quét báo "không đọc được video nào" và cần sửa mã.

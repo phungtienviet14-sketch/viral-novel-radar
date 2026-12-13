@@ -1,4 +1,5 @@
-"""TikTok không có API miễn phí để tìm/đọc video người khác: bạn dán danh sách URL, radar chỉ ghi nhận."""
+"""TikTok không có API công khai để tìm video người khác. Đường thủ công: bạn dán danh sách URL, radar chỉ ghi nhận
+(đường tự quét bằng Edge nằm ở `tiktok.py`)."""
 import re
 from typing import Callable
 from ..models import Video

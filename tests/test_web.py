@@ -415,3 +415,16 @@ def test_exact_title_links_come_before_near_titles(env):
     assert b.index("https://a/phan-1") < b.index("https://a/phan-2") and "tên gần giống, có thể là phần khác" in b
     home = body(app, "/")                                     # bảng ngắn: mỗi trang một link, lấy link trùng tên
     assert "https://a/phan-1" in home and "https://a/phan-2" not in home
+
+
+def test_tiktok_page_saves_channels_and_resumes(env):
+    app, st, _ = env
+    st.set_flag("tiktok_paused", "TikTok hiện captcha")
+    page = get(app, "/tiktok").body.decode()
+    assert "Đang tạm dừng quét" in page and "captcha" in page
+    assert post(app, "/tiktok/save", channels="@KenhA\nhttps://www.tiktok.com/@kenhb", terms=" review truyện \n\n").status == 303
+    again = Store(app.s.db)
+    assert again.get_flag("tiktok_channels") == "kenha\nkenhb" and again.get_flag("tiktok_terms") == "review truyện"
+    r = post(app, "/tiktok/save", channels="<script>", terms="")
+    assert "err" in loc(r)[1] and Store(app.s.db).get_flag("tiktok_channels") == "kenha\nkenhb"
+    assert post(app, "/tiktok/resume").status == 303 and not Store(app.s.db).get_flag("tiktok_paused")
