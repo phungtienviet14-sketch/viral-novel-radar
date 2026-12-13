@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS drafts(
 CREATE TABLE IF NOT EXISTS rate_log(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, units INTEGER NOT NULL, at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS rate_log_kind_at ON rate_log(kind, at);
 CREATE TABLE IF NOT EXISTS account_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS exported(video_key TEXT PRIMARY KEY, sig TEXT NOT NULL, at TEXT NOT NULL);
 """
 
 
@@ -113,6 +114,25 @@ class Store:
     def unmatched(self, status: str = "open") -> list[Unmatched]:
         rows = self.db.execute("SELECT data FROM unmatched WHERE status=? ORDER BY idea_key", (status,)).fetchall()
         return [Unmatched(**json.loads(r["data"])) for r in rows]
+
+    def clear_auto_results(self, video_key: str) -> None:
+        """Xóa khớp tự động và hàng chờ của một video để giải lại; khớp do người nhập (manual, alias) giữ nguyên."""
+        like = video_key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "#%"
+        for r in self.db.execute("SELECT idea_key, data FROM matches WHERE idea_key LIKE ? ESCAPE '\\'", (like,)).fetchall():
+            if json.loads(r["data"]).get("method") not in ("manual", "alias"):
+                self.db.execute("DELETE FROM matches WHERE idea_key=?", (r["idea_key"],))
+        self.db.execute("DELETE FROM unmatched WHERE idea_key LIKE ? ESCAPE '\\' AND status != 'dismissed'", (like,))
+        self.db.commit()
+
+    # ---- đã xuất cho web: dấu vân từng dòng, để lần sau chỉ xuất video có kết quả đổi ----
+    def exported_sig(self, video_key: str) -> str | None:
+        r = self.db.execute("SELECT sig FROM exported WHERE video_key=?", (video_key,)).fetchone()
+        return r["sig"] if r else None
+
+    def mark_exported(self, sigs: dict[str, str], now: datetime | None = None) -> None:
+        at = (now or utcnow()).isoformat()
+        self.db.executemany("INSERT OR REPLACE INTO exported VALUES(?,?,?)", [(k, s, at) for k, s in sigs.items()])
+        self.db.commit()
 
     # ---- bí danh: cặp (tên Việt -> truyện) do NGƯỜI xác nhận; lần sau tra thẳng, không tốn LLM ----
     def save_alias(self, title_key: str, m: SourceMatch) -> None:

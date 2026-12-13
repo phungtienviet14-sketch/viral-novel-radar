@@ -23,6 +23,7 @@ PROMPT = (
     '{{"novels":[]}}.\n\nTiêu đề video: {title}\n\nTranscript:\n{text}'
 )
 _CJK = re.compile(r"[\u4e00-\u9fff]")
+_CJK_RUN = re.compile(r"[\u4e00-\u9fff]+")
 _RULES = [re.compile(r"《([^》]{2,40})》"), re.compile(r"truyện\s+[\"“]([^\"”]{2,60})[\"”]", re.I)]
 
 
@@ -36,6 +37,32 @@ def chunk_text(text: str, size: int = 3000, overlap: int = 200, max_chunks: int 
         i += size - overlap
     if i + overlap < len(text) and max_chunks > 1:    # còn phần chưa đọc: tên truyện hay được nói ở cuối video
         out[-1] = text[-size:]
+    return out
+
+
+# Mô tả video hay ghi nhãn "Tên truyện: ...", "Tác giả: ..." (lần đo E1: 52/63 video lộ tên nằm ở mô tả).
+_DESC_TITLE = re.compile(r"(?:^|[\n|•])\s*(?:tên\s+truyện|tên\s+tác\s+phẩm|tác\s+phẩm|truyện\s+gốc|truyện)\s*[:：]\s*"
+                         r"([^\n|#•]{2,80})", re.I)
+_DESC_AUTHOR = re.compile(r"(?:^|[\n|•])\s*tác\s+giả\s*[:：]\s*([^\n|#•]{2,60})", re.I)
+_TRAIL = re.compile(r"[\s.,;:\-–—]+$")
+
+
+def description_hints(description: str) -> dict:
+    """Tên truyện và tác giả mà chủ kênh tự ghi trong mô tả video. Chỉ đọc dòng có nhãn rõ, không đoán."""
+    out: dict = {}
+    if m := _DESC_TITLE.search(description or ""):
+        raw = m.group(1)
+        zh = "".join(_CJK_RUN.findall(raw))      # "Tiên Nghịch (仙逆)": tên Trung và tên Việt tách riêng
+        vi = _TRAIL.sub("", re.sub(r"[(（\[【《]?[\u4e00-\u9fff]+[)）\]】》]?", " ", raw).strip().strip("\"“”《》[]()"))
+        vi = re.sub(r"\s{2,}", " ", vi).strip()
+        if len(zh) >= 2:
+            out["title_zh_guess"] = zh
+        if len(vi) >= 2:
+            out["title_vi"] = vi
+    if out and (m := _DESC_AUTHOR.search(description)):
+        author = _TRAIL.sub("", m.group(1).strip())
+        if author and not _CJK.search(author):
+            out["author_vi"] = author
     return out
 
 
@@ -63,8 +90,9 @@ def _parse(raw: str) -> list[dict]:
 
 
 def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | None = None,
-                  max_chunks: int = 4, title: str = "") -> list[NovelIdea]:
-    if not transcript.strip():
+                  max_chunks: int = 4, title: str = "", description: str = "") -> list[NovelIdea]:
+    hint = description_hints(description)
+    if not transcript.strip() and not hint:
         return []
     found: list[dict] = []
     nameless: list[dict] = []      # có cốt truyện nhưng video không nói tên: giữ tối đa một để người duyệt
@@ -80,9 +108,11 @@ def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | N
         elif (item.get("premise") or "").strip():
             nameless.append(dict(item))
 
+    if hint:      # chủ kênh tự ghi tên: chắc hơn luật trong lời đọc, nhưng vẫn chỉ là ứng viên khi khớp truyện gốc
+        merge({**hint, "confidence": 0.8})
     for t in rule_titles(transcript):
         merge({"title_zh_guess": t, "confidence": 0.5} if _CJK.search(t) else {"title_vi": t, "confidence": 0.5})
-    if llm is not None:
+    if llm is not None and transcript.strip():
         for chunk in chunk_text(transcript, max_chunks=max_chunks):
             for it in _parse(llm(PROMPT.format(title=title, text=chunk))):
                 merge(it)

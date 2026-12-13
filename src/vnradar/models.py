@@ -32,6 +32,7 @@ class Video(BaseModel):
     transcript: str = ""
     transcript_at: datetime | None = None
     duration: int | None = None          # giây; None: nguồn không cho biết
+    skip: str = ""                       # lý do không phải truyện chữ (phim, truyện tranh...) khi `solve` loại video
 
     @property
     def key(self) -> str:
@@ -72,6 +73,10 @@ class SourceMatch(BaseModel):
     source_url: str
     score: float = Field(0.0, ge=0, le=1)
     method: str = "name"      # name: khớp tên Trung đoán; hanviet / hanviet+llm: tra Hán Việt ngược trong danh mục
+    # Chứng cứ của lần khớp Hán Việt (None: khớp cũ chưa ghi): để quyết "chắc chắn" cần hai loại chứng cứ độc lập.
+    title_score: float | None = None
+    author_hit: bool | None = None
+    char_hits: int | None = None
 
 
 class TranslationLink(BaseModel):

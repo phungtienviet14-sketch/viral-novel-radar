@@ -69,7 +69,7 @@ def step_extract(store: Store, extractors: list[Extractor], now: datetime | None
 def step_ideas(store: Store, llm: Callable[[str], str] | None, max_chunks: int = 4) -> int:
     n = 0
     for v in store.by_stage(Stage.TEXT_EXTRACTED):
-        ideas = extract_ideas(v.key, v.transcript, llm, max_chunks, title=v.title)
+        ideas = extract_ideas(v.key, v.transcript, llm, max_chunks, title=v.title, description=v.description)
         store.replace_ideas(v.key, ideas)
         v.stage = Stage.IDEA_EXTRACTED if ideas else Stage.REJECTED
         store.save(v)
@@ -109,34 +109,42 @@ def step_match(store: Store, index: SourceIndex, min_score: float = MIN_ZH_SCORE
         if u.video_key not in seen and (v := store.get(u.video_key)):
             seen[v.key] = v
     for v in seen.values():
-        hit = False
-        for idea in store.ideas_of(v.key):
-            prev = store.unmatched_of(idea.key)
-            if (prev and prev.status == "dismissed") or store.match_of(idea.key):
-                continue
-            alias = store.alias_of(title_key(idea.title_vi)) if idea.title_vi and title_key(idea.title_vi) else None
-            if prev and prev.status == "open" and sig and prev.catalog_sig == sig and not alias:
-                continue                          # danh mục chưa đổi từ lần thử trước: không tốn công lặp lại
-            m = None
-            if alias:       # người đã xác nhận trước đó: tin tuyệt đối, không tốn LLM
-                m = alias.model_copy(update={"idea_key": idea.key, "method": "alias", "score": 1.0})
-            # Hán Việt ngược trước (xác định, 0 đồng), tên Trung do LLM đoán chỉ là phương án sau
-            m = m or (find_source_hv(idea, hv, llm) if hv else None) or find_source(idea, index, min_score)
-            if m:
-                store.save_match(m)
-                if prev:
-                    prev.status, prev.note = "resolved", f"tự khớp lại ({m.method})"
-                    store.save_unmatched(prev)
-                hit = True
-                n += 1
-            else:
-                reason, cands = _why_unmatched(idea, hv, llm)
-                store.save_unmatched(Unmatched(
-                    idea_key=idea.key, video_key=v.key, title=idea.title_vi or idea.title_zh_guess or "", reason=reason,
-                    candidates=cands, catalog_sig=sig, attempts=(prev.attempts + 1) if prev else 1))
-        if hit and v.stage in (Stage.IDEA_EXTRACTED, Stage.HANDED_OFF):
-            v.stage = Stage.SOURCE_MATCHED
-            store.save(v)
+        n += match_video(store, v, index, min_score, hv, llm, sig)
+    return n
+
+
+def match_video(store: Store, v: Video, index: SourceIndex, min_score: float = MIN_ZH_SCORE,
+                hv: HanVietIndex | None = None, llm: Callable[[str], str] | None = None, sig: str = "") -> int:
+    """Khớp các ý tưởng của MỘT video (step_match gọi cho từng video; `vnradar solve` gọi cho video vừa dán)."""
+    n = 0
+    hit = False
+    for idea in store.ideas_of(v.key):
+        prev = store.unmatched_of(idea.key)
+        if (prev and prev.status == "dismissed") or store.match_of(idea.key):
+            continue
+        alias = store.alias_of(title_key(idea.title_vi)) if idea.title_vi and title_key(idea.title_vi) else None
+        if prev and prev.status == "open" and sig and prev.catalog_sig == sig and not alias:
+            continue                          # danh mục chưa đổi từ lần thử trước: không tốn công lặp lại
+        m = None
+        if alias:       # người đã xác nhận trước đó: tin tuyệt đối, không tốn LLM
+            m = alias.model_copy(update={"idea_key": idea.key, "method": "alias", "score": 1.0})
+        # Hán Việt ngược trước (xác định, 0 đồng), tên Trung do LLM đoán chỉ là phương án sau
+        m = m or (find_source_hv(idea, hv, llm) if hv else None) or find_source(idea, index, min_score)
+        if m:
+            store.save_match(m)
+            if prev:
+                prev.status, prev.note = "resolved", f"tự khớp lại ({m.method})"
+                store.save_unmatched(prev)
+            hit = True
+            n += 1
+        else:
+            reason, cands = _why_unmatched(idea, hv, llm)
+            store.save_unmatched(Unmatched(
+                idea_key=idea.key, video_key=v.key, title=idea.title_vi or idea.title_zh_guess or "", reason=reason,
+                candidates=cands, catalog_sig=sig, attempts=(prev.attempts + 1) if prev else 1))
+    if hit and v.stage in (Stage.IDEA_EXTRACTED, Stage.HANDED_OFF):
+        v.stage = Stage.SOURCE_MATCHED
+        store.save(v)
     return n
 
 

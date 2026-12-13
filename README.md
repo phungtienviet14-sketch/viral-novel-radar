@@ -35,6 +35,8 @@ vnradar discover | extract | ideas | match | handoff [--jsonl F] | video | links
 
 **Nguồn tra truyện gốc:** `match` dùng danh mục web dịch (`VNR_CATALOG`) cộng chỉ mục rộng hơn (`VNR_INDEX`, mặc định `data/index.piaotia.jsonl`) nếu đã dựng. `index-source` chỉ đọc tên, tác giả, link ở trang liệt kê, giãn 2 giây mỗi trang, không tải chương. Truyện khớp mà chưa có trong thư viện web dịch thì thành đề xuất.
 
+**Cho web Tìm qua video (tim-truyen):** `vnradar solve --json <link>` giải một video YouTube/TikTok và in một dòng JSON (khuôn mục 12.3 của `docs/TIM-TRUYEN-QUA-VIDEO.md` bên web); cầu nối trên PC gọi lệnh này qua `LOOKUP_SOLVER_CMD`. `vnradar export-solutions --out data/solutions.jsonl` xuất mọi video đã giải trước (chỉ video có kết quả mới hoặc đổi; `--all` để xuất hết, `--since YYYY-MM-DD` để lọc) cho `python -m app.lookup.bridge import`. Không tốn tiền trừ khi thêm `--llm` cho `solve`. Xem [docs/TIM-QUA-VIDEO.md](docs/TIM-QUA-VIDEO.md).
+
 **Kho tên nhân vật (tốn tiền, chạy tay):** `vnradar characters --max-cost-usd 5 --preview 5` rồi chạy thật cùng trần. Ghi tên nhân vật chính của từng truyện vào `data/characters.jsonl` (`VNR_CHARACTERS`); `match` tự dùng để khớp tên nhân vật đọc trong video. Có trần chi cứng cộng dồn, mặc định chỉ chạy giờ thấp điểm, truyện viral làm trước. Xem [docs/KHO-TEN-NHAN-VAT.md](docs/KHO-TEN-NHAN-VAT.md).
 
 ```
