@@ -31,12 +31,12 @@ cp .env.example .env
 vnradar index-source                # một lần (và thỉnh thoảng làm mới): chỉ mục tên truyện piaotia
 vnradar discover | extract | ideas | match | handoff [--jsonl F] | video | links | queue | approve <id> | stop | resume
 ```
-**Lọc lúc quét:** radar chỉ cần truyện chữ, nên `discover` bỏ phim ngắn, review phim, hoạt hình, kể lại truyện tranh và truyện đời người Việt tự viết theo tiêu đề, tên kênh, mô tả và thẻ, rồi in ra những video đã bỏ. `--keep-all` để giữ hết. Luật nằm ở `discover/filter.py`.
+**Lọc lúc quét:** radar chỉ cần truyện chữ, nên `discover` bỏ video ngoại ngữ, phim ngắn, review phim, review anime, hoạt hình, kể lại truyện tranh và truyện đời người Việt tự viết theo tiêu đề, tên kênh, mô tả và thẻ, rồi in ra những video đã bỏ. `--keep-all` để giữ hết. Luật nằm ở `discover/filter.py`.
 
 **Nguồn tra truyện gốc:** `match` dùng danh mục web dịch (`VNR_CATALOG`) cộng chỉ mục rộng hơn (`VNR_INDEX`, mặc định `data/index.piaotia.jsonl`) nếu đã dựng. `index-source` chỉ đọc tên, tác giả, link ở trang liệt kê, giãn 2 giây mỗi trang, không tải chương. Truyện khớp mà chưa có trong thư viện web dịch thì thành đề xuất.
 
 ```
-`discover` mặc định chỉ lấy video 30 ngày gần đây (`--days`), ngưỡng viral 100 view/giờ (`--min-vph`; video truyện chữ thường đạt 100–900). Nó quét nhiều từ khóa (`--query`, lặp lại được), tìm Shorts trước rồi tới video dài (`--kind shorts|long|all`). Mỗi video có `Video.kind` là `short` (tối đa 3 phút, hoặc URL `/shorts/`) hay `long`, có ngưỡng viral riêng (`--min-vph-short`) và được xếp hạng riêng theo từng loại. `extract --kind shorts` chỉ lấy chữ của Shorts. `ideas --max-chunks N` giới hạn số lượt gọi DeepSeek mỗi video.
+`discover` mặc định chỉ lấy video 30 ngày gần đây (`--days`), ngưỡng viral 100 view/giờ (`--min-vph`; video truyện chữ thường đạt 100–900). Nó quét nhiều từ khóa (`--query`, lặp lại được), tìm Shorts trước rồi tới video dài (`--kind shorts|long|all`). Mỗi video có `Video.kind` là `short` (tối đa 3 phút, hoặc URL `/shorts/`) hay `long`, có ngưỡng viral riêng (`--min-vph-short`, mặc định 20 vì Shorts truyện chữ hiếm khi quá 100) và được xếp hạng riêng theo từng loại. `extract --kind shorts` chỉ lấy chữ của Shorts. `ideas --max-chunks N` giới hạn số lượt gọi DeepSeek mỗi video.
 Chưa có đăng trả lời qua API (cần OAuth kênh riêng của bạn).
 
 `.env` tự nạp từ thư mục đang chạy (không commit).

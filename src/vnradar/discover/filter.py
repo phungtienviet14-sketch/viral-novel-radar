@@ -16,8 +16,8 @@ _TEXT = re.compile(r"truyện audio|audio truyện|đọc truyện|nghe truyện
 _COMIC = re.compile(r"truyện ?tranh|truyentranh|manhwa|manhua|\bmanga\b|\bcomic")
 # Trong tiêu đề/kênh một chữ "phim" là đủ; trong mô tả thì không (kênh đọc truyện hay nhồi "bộ phim hot"),
 # nên mô tả/thẻ chỉ tính các cụm nói về chính video.
-_FILM_HEAD = re.compile(r"\bphim\b|\bdrama\b|viet ?sub|\bsub\b|lồng tiếng|hoạt hình|donghua|\bpreview\b|\bvtv|truyền hình|\brạp\b")
-_FILM_BODY = re.compile(r"phim ngắn|short ?drama|cdrama|chinese ?drama|hoạt hình trung quốc|hoathinh|phimngan|phimhoathinh|diễn viên:")
+_FILM_HEAD = re.compile(r"\bphim\b|\banime\b|review ?anime|\bdrama\b|viet ?sub|\bsub\b|lồng tiếng|hoạt hình|donghua|\bpreview\b|\bvtv|truyền hình|\brạp\b")
+_FILM_BODY = re.compile(r"phim ngắn|short ?drama|cdrama|chinese ?drama|hoạt hình trung quốc|hoathinh|phimngan|phimhoathinh|review ?anime|diễn viên:")
 
 
 # Truyện đời/tâm sự người Việt tự viết: không có bản gốc tiếng Trung nên khỏi tốn AI. Có từ chỉ thể loại truyện
@@ -30,15 +30,28 @@ def _norm(s: str) -> str:
     return unicodedata.normalize("NFC", s).casefold()
 
 
+# Shorts trả về nhiều video nước ngoài (review sách tiếng Anh...) dù đã xin relevanceLanguage=vi. Giữ video có dấu riêng
+# của tiếng Việt, hashtag truyện không dấu, hoặc chữ Hán.
+_VIET = re.compile(r"[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ一-鿿]|truyen|ngontinh|dammy|tutien|tienhiep|xuyenkhong")
+
+
 def skip_reason(v: Video) -> str | None:
-    """"phim", "truyện tranh" hoặc "truyện Việt" nếu video không cần cho radar; None thì giữ."""
+    """"phim", "truyện tranh", "truyện Việt" hoặc "ngoại ngữ" nếu video không cần cho radar; None thì giữ."""
     head = _norm(f"{v.title} | {v.channel}")
+    body = _norm(f"{v.description} | {' , '.join(v.tags)}")
+    reason = _content_reason(head, body)
+    if reason is None and not _VIET.search(f"{head} | {body}"):
+        return "ngoại ngữ"
+    return reason
+
+
+def _content_reason(head: str, body: str) -> str | None:
     if _VN_STORY.search(head) and not _CN_GENRE.search(head):
         return "truyện Việt"
     if _TEXT.search(head):
         return None
     if _COMIC.search(head):
         return "truyện tranh"
-    if _FILM_HEAD.search(head) or _FILM_BODY.search(_norm(f"{v.description} | {' , '.join(v.tags)}")):
+    if _FILM_HEAD.search(head) or _FILM_BODY.search(body):
         return "phim"
     return None

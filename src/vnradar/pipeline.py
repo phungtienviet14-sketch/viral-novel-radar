@@ -69,7 +69,7 @@ def step_extract(store: Store, extractors: list[Extractor], now: datetime | None
 def step_ideas(store: Store, llm: Callable[[str], str] | None, max_chunks: int = 4) -> int:
     n = 0
     for v in store.by_stage(Stage.TEXT_EXTRACTED):
-        ideas = extract_ideas(v.key, v.transcript, llm, max_chunks, title=v.title)
+        ideas = extract_ideas(v.key, v.transcript, llm, max_chunks, title=v.title, description=v.description)
         store.replace_ideas(v.key, ideas)
         v.stage = Stage.IDEA_EXTRACTED if ideas else Stage.REJECTED
         store.save(v)

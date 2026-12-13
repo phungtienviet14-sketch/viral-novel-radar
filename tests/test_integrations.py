@@ -308,3 +308,16 @@ def test_discover_keeps_both_kinds_with_their_own_floor_and_fills_old_duration()
     assert [v.video_id for v in added] == ["l"]          # Shorts 500/giờ chưa tới ngưỡng riêng; hai từ khóa không lặp
     assert st.get("youtube:old").duration == 40
     assert step_discover(Store(), D(), "a", only_kind="short") == 2
+
+
+def test_labelled_title_in_description_needs_no_llm_and_llm_sees_description():
+    from vnradar.ideas.extractor import extract_ideas, labelled_titles
+    desc = "📖 Thông tin truyện: • Tác phẩm: Tiếng Gọi Đò Lúc Nửa Đêm • Thể loại: tâm linh\nĐăng ký kênh"
+    assert labelled_titles(desc) == ["Tiếng Gọi Đò Lúc Nửa Đêm"]
+    assert labelled_titles("dành tên truyện cho bạn nào cần: cô nhật lạc || thể loại đam mỹ") == ["cô nhật lạc"]
+    assert labelled_titles("thưởng thức tác phẩm. Liên hệ: a@b") == [] and labelled_titles("Tên truyện: ở bình luận") == []
+    [idea] = extract_ideas("youtube:v", "", description=desc)           # không có lời, không có LLM vẫn ra tên
+    assert idea.title_vi == "Tiếng Gọi Đò Lúc Nửa Đêm"
+    seen = []
+    extract_ideas("youtube:v", "lời video", lambda p: seen.append(p) or "{}", description="mô tả riêng " + "x" * 2000)
+    assert "mô tả riêng" in seen[0] and "x" * 700 not in seen[0]
