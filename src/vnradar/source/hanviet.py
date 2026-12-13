@@ -36,6 +36,20 @@ def title_key(title_vi: str) -> str:
     return " ".join(tokens(title_vi))
 
 
+# Unihan thiếu kVietnamese cho nhiều chữ rất hay gặp trong tên truyện (đo trên 16.122 tên piaotia: 42% tên có
+# ít nhất một chữ thiếu âm). Bảng này bù các chữ gặp nhiều nhất, mỗi mục là chữ rồi âm Hán Việt.
+EXTRA_READINGS = (
+    "游du 异dị 者giả 娱ngu 这giá 面diện 就tựu 梦mộng 韩hàn 临lâm 电điện 签thiêm 录lục 巫vu 巨cự 怪quái 掌chưởng "
+    "做tố 卡tạp 卡ca 崛quật 祖tổ 爷gia 佬lão 直trực 诡quỷ 归quy 婚hôn 逍tiêu 秘bí 爸ba 吞thôn 聊liêu 食thực 爱ái "
+    "北bắc 苍thương 秦tần 婿tế 以dĩ 问vấn 际tế 藏tàng 藏tạng 宅trạch 综tống 综tổng 盟minh 悠du 爆bạo 岁tuế 击kích "
+    "锋phong 巅điên 鉴giám 很ngận 峰phong 启khải 枭kiêu 父phụ 儿nhi 斯tư 春xuân 劫kiếp 苟cẩu 纨hoàn 绔khố 捡kiểm "
+    "换hoán 诀quyết 牧mục 乡hương 幸hạnh 办biện 靠kháo 茨tỳ 塔tháp 舰hạm 笑tiếu 耀diệu 柯kha 改cải 夏hạ 斋trai "
+    "线tuyến 辰thần 贴thiếp 浪lãng 亚á 霄tiêu 量lượng 谁thùy 刚cương 幕mạc 她tha 狩thú 坞ổ 弃khí 静tĩnh 悟ngộ "
+    "资tư 恒hằng 赘chuế 匠tượng 氪khắc 融dung 雕điêu 阀phiệt 偷thâu 假giả 辅phụ 环hoàn 维duy 兰lan 爹đa 跑bào "
+    "遮già 闻văn 曝bộc 肉nhục 幽u 僵cương 腾đằng"
+)
+
+
 class Readings:
     """Chữ Hán -> tập âm Hán Việt (đã bỏ dấu)."""
 
@@ -60,6 +74,8 @@ class Readings:
                             alt = table.get(chr(int(v.split("<")[0][2:], 16)))
                             if alt and ch not in table:
                                 table[ch] = set(alt)
+        for item in EXTRA_READINGS.split():
+            table.setdefault(item[0], set()).update(tokens(item[1:]))
         return cls(table)
 
     def of(self, ch: str) -> set[str]:
@@ -88,6 +104,18 @@ def load_rows(path: Path) -> list[Row]:
             rows.append(Row(d["title_zh"], d["site"], d["url"], d.get("author", ""), d.get("blurb", ""), d.get("title_vi", ""),
                             int(d.get("novel_id") or 0), int(d.get("total_chapters") or 0),
                             int(d.get("translated_chapters") or 0), d.get("web_url") or ""))
+    return rows
+
+
+def load_source_rows(catalog: Path, index: Path) -> list[Row]:
+    """Kho web dịch cộng chỉ mục nguồn rộng hơn (nếu có). Trùng URL thì giữ dòng của kho (có novel_id, giới thiệu);
+    truyện chỉ có ở chỉ mục thì chưa nằm trong thư viện nên sẽ thành đề xuất dịch."""
+    rows = load_rows(catalog) if catalog.exists() else []
+    if index.exists():
+        seen = {r.url for r in rows}
+        rows += [r for r in load_rows(index) if r.url not in seen]
+    if not rows:
+        raise FileNotFoundError(f"không có truyện nào để tra: thiếu {catalog} và {index}")
     return rows
 
 

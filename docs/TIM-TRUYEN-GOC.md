@@ -105,3 +105,20 @@ Một bảng Hán Việt đầy đủ hơn sẽ tăng phần khớp 0 đồng.
 **Video YouTube thật** (mẫu 60 video, 58 có phụ đề): sau khi sửa lời nhắc, 7 video nói ra tên truyện thật; 48 ý tưởng
 còn lại chỉ có cốt truyện (`no_title`). Trước khi sửa, 41/58 "tên truyện" chỉ là tiêu đề video chép lại và 53 tên Trung do
 LLM tự dịch. Không video nào trong mẫu trùng danh mục 153 truyện; video "Cổ Chân Nhân" (ngoài mẫu) khớp đúng 蛊真人.
+
+### Sau khi có chỉ mục piaotia (16.122 tên, `vnradar index-source`)
+
+Cùng bộ 50 tên trên, không dùng LLM: tự chấp nhận đúng tăng từ 23 lên 27 trên 40 nhờ bù âm Hán Việt cho các chữ Unihan
+thiếu (42% tên trong chỉ mục có ít nhất một chữ thiếu âm), 13 vào hàng chờ, 0 sót, 0 nhận sai. Hai trong 10 tên "vắng"
+thật ra có trên piaotia và được nhận đúng.
+
+So tên Trung do LLM đoán: ngưỡng giống chữ nâng từ 0,6 lên 0,9, vì với 16.000 tên thì 九天剑法 bị khớp nhầm sang 九天剑魔.
+
+**Từ khoá quét** (ngưỡng 30 view/giờ, 30 kết quả mỗi từ): "truyện audio huyền huyễn tu tiên" cho 28 video viral, hầu hết
+là truyện chữ; "review truyện chữ", "review truyện tiên hiệp", "review truyện huyền huyễn" mỗi từ 2 đến 4. Từ khoá
+"đọc truyện ngôn tình" toàn truyện đêm khuya người Việt. Mặc định của `discover` đổi theo số này.
+
+**Chạy thử 16 video** từ lần quét đó: 15 có phụ đề, 15 ý tưởng, 2 đề xuất. "Ngã Dục Phong Thiên" đúng (我欲封天). Đề
+xuất còn lại là truyện đồng nhân Đấu La nên khớp về 斗罗大陆: radar chưa phân biệt được đồng nhân với truyện gốc, người
+duyệt cần để ý. Phần lớn video còn lại dùng tên tiếng Việt do kênh tự đặt nên không tra được.
+

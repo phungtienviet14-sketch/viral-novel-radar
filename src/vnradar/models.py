@@ -22,6 +22,8 @@ class Video(BaseModel):
     views: int = 0
     likes: int = 0
     published_at: datetime | None = None
+    description: str = ""                # mô tả và thẻ của video: dùng để lọc phim/truyện tranh ngay khi quét
+    tags: list[str] = Field(default_factory=list)
     stage: Stage = Stage.DISCOVERED
     # Transcript của người khác chỉ giữ tạm để rút ý tưởng và kiểm độ giống; Store.purge_transcripts xóa sau N ngày.
     transcript: str = ""

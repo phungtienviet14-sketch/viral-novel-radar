@@ -7,20 +7,29 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 from .discover.base import Discoverer, is_viral
+from .discover.filter import skip_reason
 from .extract.transcript import Extractor, extract_text
 from .handoff.translator import enqueue_proposal
 from .ideas.extractor import extract_ideas
 from .models import SourceMatch, Stage, Unmatched, Video
-from .source.finder import SourceIndex, find_source
+from .source.finder import SourceIndex, find_source, MIN_ZH_SCORE
 from .source.hanviet import HanVietIndex, find_source_hv, title_key
 from .store import Store, utcnow
 
 
 def step_discover(store: Store, d: Discoverer, query: str, limit: int = 20, only_viral: bool = True,
-                  min_views_per_hour: float = 100) -> int:
+                  min_views_per_hour: float = 100, skip: Callable[[Video], str | None] | None = skip_reason,
+                  skipped: list[tuple[str, Video]] | None = None) -> int:
+    """Lưu video đang lên. `skip` loại video không phải truyện chữ (None để giữ tất cả); video bị loại không lưu,
+    chỉ ghi vào `skipped` để người chạy xem có loại nhầm không."""
     new = 0
     for v in d.search(query, limit):
         if only_viral and not is_viral(v, min_views_per_hour):
+            continue
+        reason = skip(v) if skip else None
+        if reason:
+            if skipped is not None:
+                skipped.append((reason, v))
             continue
         new += store.upsert(v)
     return new
@@ -69,7 +78,7 @@ def _why_unmatched(idea, hv, llm) -> tuple[str, list[dict]]:
     return ("llm_declined" if llm else "ambiguous"), [_cand_dict(c) for c in cands]
 
 
-def step_match(store: Store, index: SourceIndex, min_score: float = 0.6, hv: HanVietIndex | None = None,
+def step_match(store: Store, index: SourceIndex, min_score: float = MIN_ZH_SCORE, hv: HanVietIndex | None = None,
                llm: Callable[[str], str] | None = None, sig: str = "") -> int:
     """Khớp từng ý tưởng. Không khớp thì KHÔNG biến mất: ghi vào hàng chờ duyệt (Unmatched) kèm lý do và ứng viên
     gần nhất. Ý tưởng đang chờ chỉ được thử lại khi dấu vân danh mục (sig) đổi hoặc người xác nhận bằng bí danh;

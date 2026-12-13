@@ -47,6 +47,7 @@ class YouTube:
             out.append(Video(platform=self.platform, video_id=it["id"],
                              url=f"https://www.youtube.com/watch?v={it['id']}",
                              title=sn["title"], channel=sn.get("channelTitle", ""),
+                             description=sn.get("description", ""), tags=sn.get("tags", []),
                              views=int(st.get("viewCount", 0)), likes=int(st.get("likeCount", 0)),
                              published_at=datetime.fromisoformat(published.replace("Z", "+00:00")) if published else None))
         return out
