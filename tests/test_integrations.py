@@ -3,15 +3,17 @@ import json
 import subprocess
 from pathlib import Path
 
+from datetime import datetime, timezone
 import httpx
 import pytest
 
 from vnradar.comment.moderation import DraftQueue
 from vnradar.discover.manual import from_urls
-from vnradar.discover.youtube import YouTube
+from vnradar.discover.youtube import YouTube, parse_duration
 from vnradar.extract.transcript import captions_extractor, vtt_to_text
 from vnradar.llm import deepseek_llm
 from vnradar.models import NovelIdea, Video
+from vnradar.pipeline import step_discover
 from vnradar.publish.package import write_package
 from vnradar.publish.script import write_script
 from vnradar.publish.similarity import ngram_overlap
@@ -264,3 +266,45 @@ def test_cli_prints_vietnamese_when_output_is_redirected_on_windows():
     r = subprocess.run([sys.executable, "-m", "vnradar.cli", "--help"], env=env, capture_output=True, timeout=60)
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")[-500:]
     assert "duyệt" in r.stdout.decode("utf-8")
+
+
+# ---- Shorts và video dài là hai loại riêng ----
+def test_parse_duration_and_kind():
+    assert parse_duration("PT59S") == 59 and parse_duration("PT3M") == 180 and parse_duration("PT1H2M3S") == 3723
+    assert parse_duration("P1DT1S") == 86401 and parse_duration("") is None and parse_duration("P") is None
+    kinds = [Video(platform="youtube", video_id="x", url="u", duration=d).kind for d in (59, 180, 181, 0, None)]
+    assert kinds == ["short", "short", "long", "", ""]
+
+
+def test_youtube_shorts_search_asks_for_short_videos_and_reads_duration():
+    seen = []
+
+    def handler(req):
+        seen.append(dict(req.url.params))
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200, json={"items": [{"id": {"videoId": "v1"}}]})
+        return httpx.Response(200, json={"items": [{"id": "v1", "snippet": {"title": "t"}, "statistics": {},
+                                                    "contentDetails": {"duration": "PT45S"}}]})
+
+    [v] = YouTube("k", httpx.Client(transport=httpx.MockTransport(handler)), video_duration="short").search("q")
+    assert seen[0]["videoDuration"] == "short" and "contentDetails" in seen[1]["part"]
+    assert v.duration == 45 and v.kind == "short" and v.url == "https://www.youtube.com/shorts/v1"
+    assert Video(platform="youtube", video_id="x", url="https://www.youtube.com/shorts/x").kind == "short"
+
+
+def test_discover_keeps_both_kinds_with_their_own_floor_and_fills_old_duration():
+    old = Video(platform="youtube", video_id="old", url="u", title="truyện audio", views=10**6)
+    st = Store()
+    st.upsert(old)
+
+    class D:
+        def search(self, q, limit):
+            mk = lambda i, views, d: Video(platform="youtube", video_id=i, url="u", title="truyện audio",
+                                           views=views, duration=d, published_at=datetime.now(timezone.utc))
+            return [mk("s", 500, 30), mk("l", 500, 900), mk("old", 10**6, 40)]
+
+    added = []
+    assert step_discover(st, D(), ["a", "b"], min_views_per_hour=100, min_views_per_hour_short=1000, added=added) == 1
+    assert [v.video_id for v in added] == ["l"]          # Shorts 500/giờ chưa tới ngưỡng riêng; hai từ khóa không lặp
+    assert st.get("youtube:old").duration == 40
+    assert step_discover(Store(), D(), "a", only_kind="short") == 2

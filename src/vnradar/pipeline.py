@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
-from .discover.base import Discoverer, is_viral
+from .discover.base import Discoverer, is_viral, views_per_hour
 from .discover.filter import skip_reason
 from .extract.transcript import Extractor, extract_text
 from .handoff.translator import enqueue_proposal
@@ -17,27 +17,47 @@ from .source.hanviet import HanVietIndex, find_source_hv, title_key
 from .store import Store, utcnow
 
 
-def step_discover(store: Store, d: Discoverer, query: str, limit: int = 20, only_viral: bool = True,
+def step_discover(store: Store, d: Discoverer, query: str | list[str], limit: int = 20, only_viral: bool = True,
                   min_views_per_hour: float = 100, skip: Callable[[Video], str | None] | None = skip_reason,
-                  skipped: list[tuple[str, Video]] | None = None) -> int:
+                  skipped: list[tuple[str, Video]] | None = None, min_views_per_hour_short: float | None = None,
+                  only_kind: str = "", added: list[Video] | None = None, seen: set[str] | None = None) -> int:
     """Lưu video đang lên. `skip` loại video không phải truyện chữ (None để giữ tất cả); video bị loại không lưu,
-    chỉ ghi vào `skipped` để người chạy xem có loại nhầm không."""
+    chỉ ghi vào `skipped` để người chạy xem có loại nhầm không. Shorts có ngưỡng viral riêng; `only_kind`
+    ("short"/"long") chỉ nhận một loại; `seen` để nhiều lượt quét không xét một video hai lần."""
+    seen = set() if seen is None else seen
     new = 0
-    for v in d.search(query, limit):
-        if only_viral and not is_viral(v, min_views_per_hour):
-            continue
-        reason = skip(v) if skip else None
-        if reason:
-            if skipped is not None:
-                skipped.append((reason, v))
-            continue
-        new += store.upsert(v)
+    for q in [query] if isinstance(query, str) else query:
+        for v in d.search(q, limit):
+            if v.key in seen or (only_kind and v.kind != only_kind):
+                continue
+            seen.add(v.key)
+            floor = min_views_per_hour
+            if v.kind == "short" and min_views_per_hour_short is not None:
+                floor = min_views_per_hour_short
+            if only_viral and not is_viral(v, floor):
+                continue
+            reason = skip(v) if skip else None
+            if reason:
+                if skipped is not None:
+                    skipped.append((reason, v))
+                continue
+            if store.upsert(v):
+                new += 1
+                if added is not None:
+                    added.append(v)
+            elif v.duration and (old := store.get(v.key)) and old.duration is None:
+                old.duration = v.duration          # video quét từ trước khi có nhãn loại
+                store.save(old)
     return new
 
 
-def step_extract(store: Store, extractors: list[Extractor], now: datetime | None = None) -> int:
+def step_extract(store: Store, extractors: list[Extractor], now: datetime | None = None, only_kind: str = "") -> int:
+    """Lấy chữ; Shorts làm trước, trong mỗi loại thì video lên nhanh làm trước."""
     n = 0
-    for v in store.by_stage(Stage.DISCOVERED):
+    at = now or utcnow()
+    todo = [v for v in store.by_stage(Stage.DISCOVERED) if not only_kind or v.kind == only_kind]
+    todo.sort(key=lambda v: (v.kind != "short", -views_per_hour(v, at)))
+    for v in todo:
         text = extract_text(v.url, extractors)
         if text:
             v.transcript, v.transcript_at, v.stage = text, now or utcnow(), Stage.TEXT_EXTRACTED
