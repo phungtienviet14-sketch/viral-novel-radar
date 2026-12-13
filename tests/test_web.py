@@ -6,7 +6,7 @@ import pytest
 
 from vnradar.config import Settings
 from vnradar.history import History
-from vnradar.models import NovelIdea, SourceMatch, Stage, Unmatched, Video
+from vnradar.models import NovelIdea, SourceMatch, Stage, TranslationCheck, TranslationLink, Unmatched, Video
 from vnradar.store import Store
 from vnradar.web import App, esc, is_loopback, make_server, safe_url
 
@@ -267,7 +267,7 @@ def test_empty_database_renders_every_page(env):
 
 
 # ---- các trang chỉ xem và số liệu đợt cũ ----
-PAGES = ("/", "/videos", "/excluded", "/novels", "/review", "/proposals", "/drafts", "/packages", "/costs", "/experiments")
+PAGES = ("/", "/links", "/videos", "/excluded", "/novels", "/review", "/proposals", "/drafts", "/packages", "/costs", "/experiments")
 
 
 def old_data(app, title="Truyện cũ"):
@@ -350,3 +350,68 @@ def test_videos_page_filters_by_kind_and_ranks_each_separately(env):
     long_ = body(app, "/videos?kind=long")
     assert "video-b" in long_ and "video-a" not in long_ and "#1" in long_
     assert "video-d" in body(app, "/videos?kind=la")          # giá trị lạ: hiện tất cả
+
+
+# ---- màn hình link bản dịch ----
+def check(title_vi, title_zh="", status="found", links=()):
+    return TranslationCheck(novel_key=title_zh or f"vi:{title_vi}", title_vi=title_vi, title_zh=title_zh, status=status,
+                            links=[TranslationLink(site=s, url=u, title=t, chapters=n, state="full", confidence=c)
+                                   for s, u, t, n, c in links])
+
+
+def test_links_page_ties_translations_to_viral_videos(env):
+    app, st, _ = env
+    old_data(app)                                             # video đợt cũ đã khớp 仙逆 / Tiên Nghịch
+    st.save_translation(check("Tiên Nghịch", "仙逆", links=[("web-a", "https://a/tien-nghich", "Tiên Nghịch", 1976, "high"),
+                                                          ("web-b", "https://b/khac", "Tiên Nghịch khác", 10, "low")]))
+    st.save_translation(check("Truyện lẻ", status="not_found"))          # tra rồi nhưng chưa thấy, không có video
+    b = body(app, "/links")
+    assert 'href="https://a/tien-nghich"' in b and "1.976 chương" in b and "Truyện cũ" in b
+    assert b.count("trùng tên, khác tác giả</span>") == 1
+    assert "Có link bản dịch (1)" in b and "Chưa thấy bản dịch (1)" in b
+    assert "Truyện lẻ" not in body(app, "/links?status=found") and "Truyện lẻ" in body(app, "/links?q=truyen+le")
+    for page in ("/", "/videos", "/novels"):                  # link đáng tin hiện cạnh video/truyện; link "low" thì không
+        p = body(app, page)
+        assert 'href="https://a/tien-nghich"' in p and "https://b/khac" not in p, page
+    assert "Truyện cũ" in body(app, "/videos?vn=found") and "Truyện cũ" not in body(app, "/videos?vn=none")
+
+
+def test_owned_novel_shows_no_third_party_links(env):
+    app, st, _ = env
+    old_data(app)
+    hist = History(app.history)                               # đợt cũ từng tra ra link...
+    hist.merge_translation("仙逆", check("Tiên Nghịch", "仙逆", links=[("web-a", "https://a/x", "Tiên Nghịch", 5, "high")])
+                           .model_dump(mode="json"))
+    hist.commit()
+    hist.close()
+    st.save_translation(check("Tiên Nghịch", "仙逆", status="owned"))    # ...rồi người dùng báo đã có file
+    for page in ("/", "/links", "/videos", "/novels"):
+        assert "https://a/x" not in body(app, page), page
+    assert "bạn đã có file dịch" in body(app, "/links")
+    assert "Truyện cũ" in body(app, "/videos?vn=owned")
+
+
+def test_links_page_matches_by_vietnamese_name_and_escapes_link_data(env):
+    app, st, _ = env
+    seed(st, title="Kẻ Săn Hầm Ngục")                          # chưa khớp tên Trung
+    st.save_translation(check("kẻ săn  hầm ngục", links=[
+        ("<script>x</script>", "javascript:alert(1)", "<script>alert(2)</script>", 3, "medium"),
+        ("web-a", "https://a/ke-san", "Kẻ Săn Hầm Ngục", 100, "medium")]))
+    b = body(app, "/links")
+    assert "https://a/ke-san" in b and "Top truyện" in b and "Có link bản dịch (1)" in b
+    for page in ("/", "/links", "/videos", "/novels"):
+        p = body(app, page)
+        assert "<script>" not in p and 'href="javascript:' not in p, page
+
+
+def test_exact_title_links_come_before_near_titles(env):
+    app, st, _ = env
+    old_data(app)
+    c = check("Tiên Nghịch", "仙逆", links=[("web-a", "https://a/phan-2", "Tiên Nghịch II", 2000, "high"),
+                                          ("web-a", "https://a/phan-1", "Tiên Nghịch", 500, "high")])
+    c.links[0].score, c.links[1].score = 0.8, 1.0
+    st.save_translation(c)
+    b = body(app, "/links")
+    assert b.index("https://a/phan-1") < b.index("https://a/phan-2") and "tên gần giống, có thể là phần khác" in b
+    home = body(app, "/")                                     # bảng ngắn: mỗi trang một link, lấy link trùng tên
+    assert "https://a/phan-1" in home and "https://a/phan-2" not in home

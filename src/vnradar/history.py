@@ -68,6 +68,14 @@ class History:
                 out[k] = new.get(k)
         self.put("video", key, out)
 
+    def merge_translation(self, key: str, new: dict) -> None:
+        """Kết quả tra bản dịch: bản tra sau đè bản trước; "bạn đã có file" không bị kết quả tra đè mất."""
+        old = self.get("translation", key)
+        if old and new.get("status") != "owned":
+            if old.get("status") == "owned" or str(new.get("checked_at") or "") < str(old.get("checked_at") or ""):
+                return
+        self.put("translation", key, new)
+
     def add_skipped(self, pairs: Iterable[tuple[str, Video]], now: datetime | None = None, run: str = "quét") -> int:
         """Ghi video bị bộ lọc bỏ lúc quét (trước đây chỉ in ra màn hình rồi mất)."""
         at = (now or datetime.now(timezone.utc)).isoformat()
@@ -107,7 +115,7 @@ def _read_db(p: Path) -> dict | None:
 
             return {"videos": rows("videos", "key, data"), "ideas": rows("ideas", "video_key, data"),
                     "matches": rows("matches", "idea_key, data"), "unmatched": rows("unmatched", "idea_key, data"),
-                    "rate": rows("rate_log", "kind, units, at")}
+                    "rate": rows("rate_log", "kind, units, at"), "translations": rows("translations", "novel_key, data")}
     except (sqlite3.Error, OSError):
         return None
 
@@ -132,6 +140,8 @@ def import_db(h: History, p: Path, run: str) -> int | None:
                     "matches": {k: v for k, v in matches.items() if k in keys},
                     "queue": {k: v for k, v in queue.items() if k in keys}}
         h.merge_video(key, rec)
+    for key, d in data["translations"]:
+        h.merge_translation(key, json.loads(d))
     for kind, units, at in data["rate"]:
         if kind in ("youtube_quota", "llm_calls"):            # khóa theo (loại, lúc, số): DB chép không bị đếm hai lần
             h.put("usage", f"{kind}|{at}|{units}", {"kind": kind, "units": units, "at": at})

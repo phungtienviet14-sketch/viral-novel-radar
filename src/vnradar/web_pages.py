@@ -3,7 +3,7 @@ Mỗi hàm nhận `Data` (xem dashboard.py) và tham số GET, trả phần thâ
 from __future__ import annotations
 from collections import Counter
 
-from .dashboard import KINDS, STATUS, Data, Novel, VideoRow, fold
+from .dashboard import KINDS, LINK_STATUS, STATUS, Data, LinkEntry, Novel, VideoRow, fold
 from .web_html import card, day, esc, filters, link, num, paginate, query, safe_url, select, table, tabs, tag, tile
 
 REASONS = {
@@ -20,6 +20,8 @@ PLATFORMS = {"youtube": "YouTube", "tiktok": "TikTok"}
 NOVEL_STATUS = {"matched": "Đã khớp truyện gốc", "candidates": "Có ứng viên, chờ duyệt", "unmatched": "Chưa khớp",
                 "name_only": "Mới có tên Việt", "dismissed": "Đã loại"}
 SORTS = {"vph": "Xem mỗi giờ", "views": "Lượt xem", "date": "Ngày đăng"}
+VN_STATE = {"full": "đủ bộ", "ongoing": "đang ra"}
+VN_FILTER = {"found": "Có link", "owned": "Bạn đã có file", "none": "Chưa có link"}
 
 
 def _candidates(cands: list[dict]) -> str:
@@ -60,6 +62,47 @@ def _translation(t: dict) -> str:
     return f'<li>{esc(t.get("name"))}: {found}</li>'
 
 
+def _near(x: dict) -> bool:
+    """Tên trên trang kia chỉ gần giống (ví dụ phần II của truyện): người xem phải tự xem lại."""
+    return float(x.get("score", 1.0)) < 0.95
+
+
+def _best_name_first(links: list[dict]) -> list[dict]:
+    """Trùng tên trước, gần giống sau, khác tác giả cuối; trong cùng nhóm giữ thứ tự đầy đủ nhất trước."""
+    return sorted(links, key=lambda x: (x.get("confidence") == "low", _near(x)))
+
+
+def vn_sites(links: list[dict], limit: int = 4) -> str:
+    """Link ngắn (mỗi trang một link) tới các bản dịch đáng tin; dùng trong bảng video, truyện, tổng quan."""
+    per_site: dict[str, dict] = {}
+    for x in _best_name_first(links):
+        if x.get("confidence", "medium") != "low" and x.get("url"):
+            per_site.setdefault(x.get("site") or x["url"], x)
+    good = list(per_site.values())
+    out = " · ".join(link(x["url"], x.get("site") or "bản dịch") + (" (tên gần giống)" if _near(x) else "")
+                     for x in good[:limit])
+    return out + (f" · +{len(good) - limit} trang" if len(good) > limit else "")
+
+
+def _video_vn(r: VideoRow) -> str:
+    by_name: dict[str, list[dict]] = {}
+    for x in r.vn:
+        by_name.setdefault(x["name"], []).append(x)
+    out = ""
+    for name, refs in by_name.items():
+        where = tag("bạn đã có file dịch", "good") if any(x.get("owned") for x in refs) else vn_sites(refs)
+        out += f'<div>Bản dịch <b>{esc(name)}</b>: {where}</div>'
+    return out
+
+
+def _vn_has(r: VideoRow, want: str) -> bool:
+    if want == "owned":
+        return any(x.get("owned") for x in r.vn)
+    if want == "found":
+        return any(not x.get("owned") for x in r.vn)
+    return want != "none" or not r.vn
+
+
 def _video_details(r: VideoRow) -> str:
     out = ""
     if r.ideas:
@@ -86,7 +129,7 @@ def _video_row(r: VideoRow) -> str:
     source = f"{tag(PLATFORMS.get(r.platform, r.platform))} {tag(KINDS[r.kind])}"
     place = f"#{r.rank}" if r.kind != "unknown" else "—"
     title = link(r.url, r.title or r.url) if safe_url(r.url) != "#" else esc(r.title or r.key)
-    return (f'<tr><td>{title}<br><span class="muted">{meta}</span> {runs}{_video_details(r)}</td><td>{source}</td>'
+    return (f'<tr><td>{title}<br><span class="muted">{meta}</span> {runs}{_video_vn(r)}{_video_details(r)}</td><td>{source}</td>'
             f'<td class="n">{place}</td><td class="n">{num(r.views)}</td><td class="n">{num(r.vph)}</td><td>{state}</td></tr>')
 
 
@@ -119,9 +162,10 @@ def _summary(data: Data) -> str:
 
 def videos_page(data: Data, q: dict) -> str:
     text, source, status, run = fold(q.get("q", "")), q.get("source", ""), q.get("status", ""), q.get("run", "")
+    vn = q.get("vn") if q.get("vn") in VN_FILTER else ""
     base = [r for r in data.videos
             if (not source or r.platform == source) and (not status or r.status == status)
-            and (not run or run in r.runs) and (not text or text in _search(r))]
+            and (not run or run in r.runs) and (not text or text in _search(r)) and _vn_has(r, vn)]
     kind = q.get("kind") if q.get("kind") in KINDS else ""
     rows = _sort_videos([r for r in base if not kind or r.kind == kind], q.get("sort", ""))
     counts = Counter(r.kind for r in base)
@@ -131,6 +175,7 @@ def videos_page(data: Data, q: dict) -> str:
         select("source", "Nguồn", [("", "Tất cả")] + [(p, PLATFORMS.get(p, p)) for p in platforms], source),
         select("kind", "Loại", [("", "Tất cả")] + list(KINDS.items()), kind),
         select("status", "Trạng thái", [("", "Tất cả")] + list(STATUS.items()), status),
+        select("vn", "Bản dịch", [("", "Tất cả")] + list(VN_FILTER.items()), vn),
         select("run", "Đợt quét", [("", "Tất cả")] + [(x["run"], x["run"]) for x in data.runs], run),
         select("sort", "Xếp theo", list(SORTS.items()), q.get("sort", "vph")),
     ]))
@@ -175,7 +220,9 @@ def _novel_row(n: Novel) -> str:
     zh = link(n.url, n.title_zh) if n.title_zh else '<span class="muted">chưa biết</span>'
     videos = "".join(f'<li>{link(v.url, v.title or v.key)} <span class="muted">{num(v.views)} xem, {num(v.vph)}/giờ</span></li>'
                      for v in n.videos)
-    vn = "".join(f'<br>{link(t.get("url", ""), "Bản dịch trên " + str(t.get("site", "")))}' for t in n.translations)
+    vn = f'<br>{tag("bạn đã có file dịch", "good")}' if n.vn_status == "owned" else ""
+    if sites := vn_sites(n.vn_links):
+        vn = f"<br>Bản dịch: {sites}"
     return (f'<tr><td><b>{esc(n.title_vi or "—")}</b>{vn}</td><td>{zh}</td><td>{esc(n.author)}</td><td>{esc(n.genre)}</td>'
             f'<td>{_novel_state(n)}</td><td>{_details(f"{len(n.videos)} video", videos)}</td>'
             f'<td class="n">{num(n.views)}</td><td class="n">{num(n.vph)}</td></tr>')
@@ -200,6 +247,68 @@ def novels_page(data: Data, q: dict) -> str:
                 'không tính. Khớp tự động vẫn có thể sai, chỉ dòng có nhãn "kiểm tay" là đã đối chiếu với đáp án.</p>')
     heads = ["Tên Việt", "Tên Trung", "Tác giả", "Thể loại", "Khớp truyện gốc", "Video nguồn", "#Tổng xem", "#Xem/giờ"]
     return note + bar + tabbar + card(table(heads, [_novel_row(n) for n in shown], "Không có truyện nào khớp bộ lọc.")) + pager
+
+
+def _vn_list(links: list[dict]) -> str:
+    items = ""
+    for x in _best_name_first(links):
+        bits = [x.get("site", ""), f'{num(x["chapters"])} chương' if x.get("chapters") else "", VN_STATE.get(x.get("state"), "")]
+        warn = (" " + tag("trùng tên, khác tác giả", "warn") if x.get("confidence") == "low"
+                else " " + tag("tên gần giống, có thể là phần khác", "warn") if _near(x) else "")
+        items += (f'<li>{link(x.get("url", ""), x.get("title") or x.get("url", ""))} '
+                  f'<span class="muted">{esc(" · ".join(b for b in bits if b))}</span>{warn}</li>')
+    return f"<ul>{items}</ul>" if items else ""
+
+
+def _source_videos(rows: list[VideoRow]) -> str:
+    def item(v: VideoRow) -> str:
+        return f'<li>{link(v.url, v.title or v.key)} <span class="muted">{num(v.views)} xem, {num(v.vph)}/giờ</span></li>'
+
+    if not rows:
+        return '<span class="muted">chưa gắn video nào</span>'
+    more = _details(f"thêm {len(rows) - 2} video", "".join(item(v) for v in rows[2:])) if len(rows) > 2 else ""
+    return f'<ul>{"".join(item(v) for v in rows[:2])}</ul>{more}'
+
+
+def _link_row(e: LinkEntry) -> str:
+    cls = {"found": "good", "owned": "good", "not_found": "warn", "unchecked": "warn"}.get(e.status, "")
+    state = tag("bạn đã có file dịch" if e.status == "owned" else LINK_STATUS.get(e.status, e.status), cls)
+    if e.checked_at:
+        state += f' <span class="muted">tra ngày {day(e.checked_at)}</span>'
+    if e.status == "none":
+        state += '<br><span class="muted">chạy <code>vnradar translations</code> để tra</span>'
+    if e.failed:
+        state += _details(f"{len(e.failed)} trang không tra được",
+                          "".join(f"<li>{esc(k)}: {esc(v)}</li>" for k, v in e.failed.items()))
+    zh = f'<br>{esc(e.title_zh)}' if e.title_zh else ""
+    author = f'<br><span class="muted">{esc(e.author)}</span>' if e.author else ""
+    return (f'<tr><td><b>{esc(e.title_vi or "—")}</b>{zh}{author}</td><td>{state}{_vn_list(e.links)}</td>'
+            f'<td>{_source_videos(e.videos)}</td><td class="n">{num(e.views)}</td><td class="n">{num(e.vph)}</td></tr>')
+
+
+def links_page(data: Data, q: dict) -> str:
+    text = fold(q.get("q", ""))
+    base = [e for e in data.links
+            if not text or text in fold(" ".join([e.title_vi, e.title_zh, e.author, *(v.title for v in e.videos)]))]
+    status = q.get("status", "") if q.get("status") in LINK_STATUS else ""
+    rows = [e for e in base if not status or e.status == status]
+    if q.get("sort") == "vph":
+        rows = sorted(rows, key=lambda e: (-e.vph, -e.views))
+    counts = Counter(e.status for e in base)
+    params = {**q, "status": status}
+    bar = filters("/links", q.get("q", ""), "".join([
+        select("status", "Bản dịch", [("", "Tất cả")] + list(LINK_STATUS.items()), status),
+        select("sort", "Xếp theo", [("status", "Có link trước, rồi xem/giờ"), ("vph", "Chỉ theo xem/giờ")],
+               q.get("sort", "status"))]))
+    tabbar = tabs("/links", params, "status",
+                  [("", "Tất cả", len(base))] + [(k, label, counts[k]) for k, label in LINK_STATUS.items()])
+    shown, pager = paginate(rows, params, "/links")
+    note = card(f'<p><b>{num(counts["found"])}</b> truyện có link bản dịch · {num(counts["owned"])} truyện bạn đã có file · '
+                f'{num(counts["not_found"])} chưa thấy bản dịch.</p>'
+                '<p class="muted">Radar chỉ giữ link tới trang khác để bạn mở đọc, không tải và không chép nội dung. Link ghi '
+                '"trùng tên, khác tác giả" nhiều khả năng là truyện khác.</p>')
+    heads = ["Truyện", "Bản dịch", "Video viral nguồn", "#Tổng xem", "#Xem/giờ"]
+    return note + bar + tabbar + card(table(heads, [_link_row(e) for e in shown], "Không có truyện nào khớp bộ lọc.")) + pager
 
 
 def _proposal_row(p: dict) -> str:

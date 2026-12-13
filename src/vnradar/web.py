@@ -38,7 +38,7 @@ PKG_ID = re.compile(r"^[0-9a-f]{16}$")
 DRAFT_STATUS = {"pending": "chờ duyệt", "approved": "đã duyệt", "rejected": "đã từ chối", "posted": "đã đăng",
                 "dry_run": "chạy thử (không đăng)", "failed": "lỗi khi đăng"}
 KIND = {"comment": "Bình luận", "reply": "Trả lời"}
-NAV = [("/", "Tổng quan"), ("/videos", "Video"), ("/excluded", "Video bị loại"), ("/novels", "Truyện tìm được"),
+NAV = [("/", "Tổng quan"), ("/links", "Link bản dịch"), ("/videos", "Video"), ("/excluded", "Video bị loại"), ("/novels", "Truyện tìm được"),
        ("/review", "Chờ duyệt"), ("/proposals", "Đề xuất dịch"), ("/drafts", "Bình luận"), ("/packages", "Video nháp"),
        ("/costs", "Quota & chi phí"), ("/experiments", "Thử nghiệm")]
 PACKAGE_STATUS = {"pending_review": "chờ duyệt", "needs_review": "độ giống cao, cần xem kỹ", "approved": "đã duyệt",
@@ -150,7 +150,11 @@ class App:
         ideas = sum(len(r.ideas) for r in data.videos)
         novels = Counter(n.status for n in data.novels)
         hint = " · ".join(f"{label} {num(kinds[k])}" for k, label in dashboard.KINDS.items() if kinds[k])
+        found = [e for e in data.links if e.status == "found"]
+        owned = sum(e.status == "owned" for e in data.links)
         tiles = "".join([
+            tile(num(len(found)), "Truyện có link bản dịch", f"bạn đã có file: {num(owned)}" if owned else "",
+                 "/links?status=found"),
             tile(num(len(data.videos)), "Video đã biết", hint, "/videos"),
             tile(num(excluded), "Video bị loại", "phim, truyện tranh, truyện Việt…", "/excluded"),
             tile(num(ideas), "Ý tưởng rút được", f"từ {num(sum(bool(r.ideas) for r in data.videos))} video", "/videos?status=waiting"),
@@ -167,7 +171,11 @@ class App:
         top = [r for r in data.videos if not r.excluded][:10]
         run_rows = [f'<tr><td><a href="{esc("/videos?" + urlencode({"run": x["run"]}))}">{esc(x["run"])}</a></td><td class="n">{num(x["videos"])}</td>'
                     f'<td class="n">{num(x["ideas"])}</td><td class="n">{num(x["matched"])}</td></tr>' for x in data.runs]
+        link_rows = [f'<tr><td><b>{esc(e.title_vi or "—")}</b><br>{esc(e.title_zh)}</td><td>{web_pages.vn_sites(e.links)}</td>'
+                     f'<td class="n">{num(len(e.videos))}</td><td class="n">{num(e.vph)}</td></tr>' for e in found[:12]]
         body = (f'<div class="tiles">{tiles}</div>'
+                + card(table(["Truyện", "Đọc bản dịch ở", "#Video nguồn", "#Xem/giờ"], link_rows, "Chưa có link nào.")
+                       + '<p><a href="/links">Xem hết ở Link bản dịch</a></p>', "Truyện có link bản dịch")
                 + card(table(["Tên Việt", "Tên Trung", "Tác giả", "#Video", "#Xem/giờ"], novel_rows, "Chưa khớp được truyện nào."),
                        "Truyện đã khớp gốc (xem hết ở Truyện tìm được)")
                 + '<h2>10 video đang lên nhanh nhất (đã bỏ video bị loại)</h2>'
@@ -199,6 +207,9 @@ class App:
                     continue
             self._authors = (sig, out)
         return self._authors[1]
+
+    def page_links(self, st: Store, q: dict) -> Response:
+        return self._page(st, "/links", "Link bản dịch", web_pages.links_page(self._data(st), q), q)
 
     def page_videos(self, st: Store, q: dict) -> Response:
         return self._page(st, "/videos", "Video đã quét", web_pages.videos_page(self._data(st), q), q)
@@ -437,7 +448,7 @@ class App:
         if meta.get("has_video"):
             meta["video_stale"] = True        # file video cũ dựng từ kịch bản trước khi sửa: phải dựng lại
 
-    GET = {"/": page_home, "/videos": page_videos, "/excluded": page_excluded, "/novels": page_novels, "/review": page_review,
+    GET = {"/": page_home, "/links": page_links, "/videos": page_videos, "/excluded": page_excluded, "/novels": page_novels, "/review": page_review,
            "/proposals": page_proposals, "/drafts": page_drafts, "/packages": page_packages, "/costs": page_costs,
            "/experiments": page_experiments}
     POST = {"/review/pick": post_review_pick, "/review/manual": post_review_manual, "/review/dismiss": post_review_dismiss,

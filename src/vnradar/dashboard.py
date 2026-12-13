@@ -18,6 +18,8 @@ KINDS = {"short": "Shorts", "long": "Video dài", "unknown": "Chưa rõ"}
 E1_LABELS = {"phim": "phim", "hoathinh": "hoạt hình", "khac": "không phải truyện"}
 STATUS = {"matched": "đã khớp truyện gốc", "waiting": "có ý tưởng, chưa khớp", "pending": "chưa rút ý tưởng",
           "excluded": "bị loại"}
+LINK_STATUS = {"found": "Có link bản dịch", "owned": "Bạn đã có file", "not_found": "Chưa thấy bản dịch",
+               "unchecked": "Không tra được", "none": "Chưa tra"}       # thứ tự này cũng là thứ tự xếp
 
 
 @dataclass
@@ -59,6 +61,7 @@ class VideoRow:
     translations: list[dict] = field(default_factory=list)  # bản dịch Việt tìm được (E3)
     gold: str = ""                                          # tên Trung đã kiểm tay (E5)
     rank: int = 0                   # hạng view/giờ trong cùng loại (short/long/chưa rõ)
+    vn: list[dict] = field(default_factory=list)            # bản dịch của truyện trong video: {name, url, site} | {name, owned}
 
     @property
     def status(self) -> str:
@@ -85,6 +88,34 @@ class Novel:
     videos: list[VideoRow] = field(default_factory=list)
     translations: list[dict] = field(default_factory=list)
     verdict: str = ""               # đúng | sai (so với đáp án kiểm tay), "" nếu chưa kiểm
+    vn_status: str = "none"         # khóa của LINK_STATUS
+    vn_links: list[dict] = field(default_factory=list)
+
+    @property
+    def views(self) -> int:
+        return sum(v.views for v in self.videos)
+
+    @property
+    def vph(self) -> float:
+        return max((v.vph for v in self.videos), default=0.0)
+
+
+@dataclass
+class LinkEntry:
+    """Một truyện trên màn hình "Link bản dịch": link đọc + video viral nhắc tới nó. Chỉ link, không nội dung."""
+    title_vi: str = ""
+    title_zh: str = ""
+    author: str = ""
+    status: str = "none"            # khóa của LINK_STATUS
+    links: list[dict] = field(default_factory=list)   # {site, url, title, chapters, state, confidence}
+    videos: list[VideoRow] = field(default_factory=list)
+    checked_at: datetime | None = None
+    failed: dict = field(default_factory=dict)         # trang -> vì sao không tra được
+
+    @property
+    def good(self) -> list[dict]:
+        """Link đáng tin (high/medium). Link "low" là trùng tên nhưng khác tác giả."""
+        return [x for x in self.links if x.get("confidence") != "low"]
 
     @property
     def views(self) -> int:
@@ -104,6 +135,7 @@ class Data:
     costs: list[dict]
     experiments: dict[str, dict]
     runs: list[dict]
+    links: list[LinkEntry]
 
 
 def fold(s: str) -> str:
@@ -300,6 +332,79 @@ def novels(rows: list[VideoRow], authors: dict[str, str]) -> list[Novel]:
     return sorted([*matched.values(), *rest.values()], key=lambda n: (n.status != "matched", -n.vph, -n.views, n.title_vi))
 
 
+def translation_checks(st: Store, hist: History) -> list[dict]:
+    """Kết quả tra bản dịch đã lưu (đợt cũ + đang chạy, bản đang chạy đè lên trừ khi bản cũ là "bạn đã có file")."""
+    out = dict(hist.section("translation"))
+    for c in st.translations():
+        if out.get(c.novel_key, {}).get("status") != "owned" or c.status == "owned":
+            out[c.novel_key] = c.model_dump(mode="json")
+    return list(out.values())
+
+
+def _plain(title: str) -> str:
+    return " ".join(str(title or "").casefold().split())
+
+
+def _entry(c: dict) -> LinkEntry:
+    return LinkEntry(title_vi=c.get("title_vi", ""), title_zh=c.get("title_zh", ""), author=c.get("author_vi", ""),
+                     status=c.get("status", "unchecked"), links=[dict(x) for x in c.get("links", [])],
+                     checked_at=_when(c.get("checked_at")), failed=c.get("sites_failed", {}))
+
+
+def link_entries(found: list[Novel], checks: list[dict]) -> list[LinkEntry]:
+    """Ghép truyện tìm được với kết quả tra bản dịch (theo tên Trung, không có thì tên Việt, như
+    `Store.translation_of`), rồi ghi trạng thái link ngược lên truyện và video."""
+    by_zh = {c["title_zh"]: c for c in checks if c.get("title_zh")}
+    by_vi: dict[str, list[dict]] = {}
+    for c in checks:
+        by_vi.setdefault(_plain(c.get("title_vi")), []).append(c)
+
+    def check_of(n: Novel) -> dict | None:
+        if n.title_zh in by_zh:
+            return by_zh[n.title_zh]
+        if not n.title_vi:
+            return None
+        return next((c for c in by_vi.get(_plain(n.title_vi), []) if not n.title_zh or not c.get("title_zh")), None)
+
+    entries: dict[str, LinkEntry] = {}
+    used: list[tuple[Novel, str]] = []
+    for i, n in enumerate(found):
+        if n.status == "dismissed" or not (n.title_vi or n.title_zh):
+            continue
+        c = check_of(n)
+        key = c["novel_key"] if c else f"novel:{i}"
+        e = entries.get(key) or entries.setdefault(key, _entry(c) if c else LinkEntry())
+        e.title_vi, e.title_zh, e.author = e.title_vi or n.title_vi, e.title_zh or n.title_zh, n.author or e.author
+        e.videos += [v for v in n.videos if v not in e.videos]
+        for t in n.translations:                      # link tìm được khi thử E3, chưa chấm độ tin cậy
+            if t.get("url") not in {x.get("url") for x in e.links}:
+                e.links.append({"site": t.get("site", ""), "url": t.get("url", ""), "title": t.get("title", ""),
+                                "confidence": "medium"})
+        used.append((n, key))
+    for c in checks:
+        entries.setdefault(c["novel_key"], _entry(c))
+    for e in entries.values():
+        if e.status == "owned":
+            e.links = []                              # người dùng đọc file của mình, không gắn link người khác
+        elif e.good:
+            e.status = "found"
+        elif e.status == "found":
+            e.status = "not_found"
+        e.videos.sort(key=lambda v: -v.vph)
+    for n, key in used:
+        n.vn_status, n.vn_links = entries[key].status, entries[key].links
+    for e in entries.values():
+        name = e.title_vi or e.title_zh
+        refs = ([{"name": name, "owned": True}] if e.status == "owned"
+                else [{"name": name, "url": x.get("url", ""), "site": x.get("site", ""), "score": x.get("score", 1.0)}
+                      for x in e.good])
+        for v in e.videos:
+            v.vn += refs
+    order = list(LINK_STATUS)
+    return sorted(entries.values(), key=lambda e: (order.index(e.status) if e.status in order else len(order),
+                                                   -e.vph, -e.views, e.title_vi))
+
+
 def usage(st: Store, hist: History) -> dict[str, Counter]:
     """Đơn vị đã dùng theo ngày UTC; dòng trùng giữa DB đang chạy và kho cũ chỉ tính một lần."""
     seen = {(r["kind"], r["at"], r["units"]) for r in st.db.execute("SELECT kind, at, units FROM rate_log")}
@@ -321,6 +426,8 @@ def load(st: Store, hist: History, outbox: Path, now: datetime, authors: dict[st
             c["videos"] += 1
             c["ideas"] += bool(r.ideas)
             c["matched"] += any(i.match for i in r.ideas)
-    return Data(videos=rows, novels=novels(rows, by_url), proposals=props, usage=usage(st, hist),
+    found = novels(rows, by_url)
+    return Data(videos=rows, novels=found, links=link_entries(found, translation_checks(st, hist)),
+                proposals=props, usage=usage(st, hist),
                 costs=list(hist.section("cost").values()), experiments=hist.section("experiment"),
                 runs=[{"run": k, **v} for k, v in sorted(runs.items())])

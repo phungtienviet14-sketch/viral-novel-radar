@@ -78,7 +78,8 @@ Giọng đọc (`--engine`): `vieneu` (mặc định nếu đã cài, VieNeu-TTS
 vnradar web            # rồi mở http://127.0.0.1:8765  (đổi cổng: --port 9000)
 ```
 Một lệnh, không cần cài thêm gì, không gọi API nào và không tốn tiền. Các trang (tiếng Việt):
-- **Tổng quan**: số video, video bị loại, ý tưởng, truyện đã khớp, đề xuất, việc chờ duyệt; truyện đã khớp và 10 video đang lên; quota, chi phí, chế độ dry-run; số liệu theo từng đợt quét.
+- **Link bản dịch**: mỗi truyện tìm được kèm link đọc bản dịch Việt có sẵn (số chương, đủ bộ hay đang ra) và video viral nguồn; link trùng tên khác tác giả ghi riêng, truyện bạn đã có file thì ghi "bạn đã có file dịch". Trang chỉ hiện kết quả đã tra bằng `vnradar translations`, không tự tra.
+- **Tổng quan**: truyện có link bản dịch, số video, video bị loại, ý tưởng, truyện đã khớp, đề xuất, việc chờ duyệt; truyện đã khớp và 10 video đang lên; quota, chi phí, chế độ dry-run; số liệu theo từng đợt quét.
 - **Video**: mọi video đã biết (nguồn, Shorts/video dài, lượt xem, xem/giờ, ngày), hạng viral riêng từng loại, ý tưởng và kết quả khớp; lọc theo nguồn, loại, trạng thái, đợt; tìm không dấu.
 - **Video bị loại**: lý do (phim, truyện tranh, truyện Việt…) và ai loại (bộ lọc lúc quét, bộ lọc hiện tại, nhãn thử nghiệm, người duyệt).
 - **Truyện tìm được**: gộp theo truyện: tên Việt, tên Trung, tác giả, thể loại, đã khớp/có ứng viên/chưa khớp, độ tin cậy, video nguồn.

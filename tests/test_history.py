@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from vnradar import dashboard
 from vnradar.history import History, history_path, import_paths
-from vnradar.models import NovelIdea, SourceMatch, Stage, Unmatched, Video
+from vnradar.models import NovelIdea, SourceMatch, Stage, TranslationCheck, Unmatched, Video
 from vnradar.store import Store
 
 NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -116,3 +116,20 @@ def test_novels_merge_the_same_story_across_videos(tmp_path):
     data = dashboard.load(st, History(tmp_path / "history.db"), tmp_path / "outbox", NOW, {"https://p/1": "耳根"})
     assert [(n.title_zh, n.status, len(n.videos)) for n in data.novels] == [("仙逆", "matched", 2), ("", "unmatched", 1)]
     assert data.novels[0].author == "耳根"
+
+
+def test_translation_checks_are_imported_and_never_lose_owned(tmp_path):
+    for name, status, checked, mtime in (("old", "owned", "2026-12-01T00:00:00+00:00", 1_000_000),
+                                         ("new", "found", "2026-12-12T00:00:00+00:00", 2_000_000)):
+        path = tmp_path / f"{name}.db"
+        make_run(path, match="仙逆", mtime=mtime)
+        st = Store(str(path))
+        st.save_translation(TranslationCheck(novel_key="仙逆", title_vi="Tiên Nghịch", title_zh="仙逆", status=status,
+                                             checked_at=datetime.fromisoformat(checked)))
+        st.save_translation(TranslationCheck(novel_key="我欲封天", title_vi="Ngã Dục Phong Thiên", title_zh="我欲封天",
+                                             status=status, checked_at=datetime.fromisoformat(checked)))
+        st.db.close()
+        os.utime(path, (mtime, mtime))
+    hist = History(tmp_path / "history.db")
+    import_paths(hist, [tmp_path], skip=[tmp_path / "history.db"])
+    assert {k: v["status"] for k, v in hist.section("translation").items()} == {"仙逆": "owned", "我欲封天": "owned"}
