@@ -287,3 +287,14 @@ def test_solve_cli_prints_one_json_line_and_rejects_bad_links(tmp_path, monkeypa
     assert len(lines) == 1 and json.loads(lines[0])["status"] == "not_found"
     bad = CliRunner().invoke(cli.app, ["solve", "--json", "https://evil.com/x"])
     assert bad.exit_code == 2 and bad.stdout.strip() == ""
+
+
+def test_vnr_home_moves_to_the_radar_folder(tmp_path, monkeypatch):
+    home = tmp_path / "radar"
+    home.mkdir()
+    (home / ".env").write_text("VNR_DB=data/home.db\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("VNR_DB", raising=False)
+    monkeypatch.setenv("VNR_HOME", str(home))
+    s, _ = cli._ctx()
+    assert s.db == "data/home.db" and (home / "data" / "home.db").exists()

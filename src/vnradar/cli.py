@@ -40,6 +40,9 @@ app = typer.Typer(pretty_exceptions_show_locals=False, help="viral-novel-radar: 
 
 
 def _ctx() -> tuple[Settings, Store]:
+    # Cầu nối của web gọi `vnradar solve` từ thư mục của web: VNR_HOME đưa về thư mục radar để .env và data/ đúng chỗ.
+    if home := os.environ.get("VNR_HOME", "").strip():
+        os.chdir(home)
     load_env()
     s = Settings.from_env()
     return s, Store(s.db)

@@ -14,6 +14,8 @@ Thứ tự, rẻ trước:
 4. Chưa chắc: lấy phụ đề, không có thì nghe (faster-whisper), không có lời thì đọc chữ trên hình; rút tên truyện, tác giả, tên nhân vật; khớp Hán Việt ngược với danh mục và kho tên nhân vật.
 5. `--links`: tra link bản dịch trên các trang dịch đã biết (chậm, theo robots.txt).
 
+Cầu nối chạy lệnh từ thư mục của web, nên đặt biến `VNR_HOME` là thư mục radar: lệnh sẽ chuyển về đó trước khi đọc `.env` và `data/`.
+
 Mã thoát: 0 là có kết quả (kể cả `not_found`); 2 là link không phải video YouTube/TikTok; 3 là chạm hạn mức gọi DeepSeek trong ngày. Lỗi chỉ in ra stderr, stdout để trống.
 
 `--llm` cho DeepSeek rút tên từ lời đọc và chọn trong tối đa 5 ứng viên. Lệnh này tốn tiền nên mặc định tắt; chỉ bật khi chủ hệ thống đồng ý.
