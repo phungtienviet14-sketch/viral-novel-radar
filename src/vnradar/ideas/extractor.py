@@ -8,12 +8,19 @@ from typing import Callable
 from ..models import NovelIdea
 
 PROMPT = (
-    "Đây là một đoạn transcript video review truyện chữ. Liệt kê MỌI truyện được nhắc tới. "
+    "Đây là một đoạn transcript video review/kể truyện. Liệt kê MỌI truyện được nhắc tới. "
     'Trả về JSON dạng {{"novels":[{{"title_vi":..., "title_zh_guess":..., "genre":..., '
-    '"premise":..., "confidence":..., "author_vi":..., "characters_vi":[...]}}]}}. author_vi, characters_vi: chỉ ghi nếu video NÓI RÕ tên tác giả / nhân vật chính (đúng cách đọc trong video), không thì null hoặc []. premise: tóm tắt cốt truyện bằng lời của bạn, tối đa 60 từ, '
-    "không trích nguyên văn transcript. confidence từ 0 đến 1. Không nhắc tên truyện thì trả "
-    '{{"novels":[]}}. Tiêu đề video thường chứa tên truyện: dùng nó làm gợi ý. Phim, game, đồ chơi '
-    "không phải truyện chữ thì bỏ qua.\n\nTiêu đề video: {title}\n\nTranscript:\n{text}"
+    '"premise":..., "confidence":..., "author_vi":..., "characters_vi":[...]}}]}}. '
+    "title_vi: CHỈ ghi tên riêng của tác phẩm khi video nói ra hoặc tiêu đề ghi rõ đó là tên truyện. "
+    "Tiêu đề video thường là câu giật tít tóm tắt tình tiết (kiểu 'Xuyên không thành..., anh làm..., ai ngờ...'): "
+    "đó KHÔNG phải tên truyện, không được chép vào title_vi. Không biết tên thì title_vi = null. "
+    "title_zh_guess: chỉ ghi khi video nói tên tiếng Trung hoặc đây là tác phẩm nổi tiếng bạn biết chắc; "
+    "KHÔNG tự dịch tên Việt hay tiêu đề sang tiếng Trung. "
+    "author_vi, characters_vi: chỉ ghi nếu video NÓI RÕ tên tác giả / nhân vật chính (đúng cách đọc trong video), "
+    "không thì null hoặc []. premise: tóm tắt cốt truyện bằng lời của bạn, tối đa 60 từ, không trích nguyên văn "
+    "transcript. confidence từ 0 đến 1. Đoạn này có kể cốt truyện mà không rõ tên thì vẫn trả một mục với "
+    "title_vi = null. Phim đóng, phim truyền hình, kịch ngắn, game, đồ chơi không phải truyện thì trả "
+    '{{"novels":[]}}.\n\nTiêu đề video: {title}\n\nTranscript:\n{text}'
 )
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 _RULES = [re.compile(r"《([^》]{2,40})》"), re.compile(r"truyện\s+[\"“]([^\"”]{2,60})[\"”]", re.I)]
@@ -27,6 +34,8 @@ def chunk_text(text: str, size: int = 3000, overlap: int = 200, max_chunks: int 
     while i < len(text) and len(out) < max_chunks:
         out.append(text[i:i + size])
         i += size - overlap
+    if i + overlap < len(text) and max_chunks > 1:    # còn phần chưa đọc: tên truyện hay được nói ở cuối video
+        out[-1] = text[-size:]
     return out
 
 
@@ -58,6 +67,7 @@ def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | N
     if not transcript.strip():
         return []
     found: list[dict] = []
+    nameless: list[dict] = []      # có cốt truyện nhưng video không nói tên: giữ tối đa một để người duyệt
 
     def merge(item: dict) -> None:
         names = {_norm(item.get("title_vi")), _norm(item.get("title_zh_guess"))} - {""}
@@ -67,6 +77,8 @@ def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | N
                 return
         if names:
             found.append(dict(item))
+        elif (item.get("premise") or "").strip():
+            nameless.append(dict(item))
 
     for t in rule_titles(transcript):
         merge({"title_zh_guess": t, "confidence": 0.5} if _CJK.search(t) else {"title_vi": t, "confidence": 0.5})
@@ -74,6 +86,8 @@ def extract_ideas(video_key: str, transcript: str, llm: Callable[[str], str] | N
         for chunk in chunk_text(transcript, max_chunks=max_chunks):
             for it in _parse(llm(PROMPT.format(title=title, text=chunk))):
                 merge(it)
+    if not found and nameless:
+        found = [max(nameless, key=lambda d: len(d["premise"]))]
     ideas = []
     for n, d in enumerate(found):
         try:

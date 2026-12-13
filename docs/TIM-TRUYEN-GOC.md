@@ -85,3 +85,23 @@ có thể tập trung ở nhóm nổi tiếng nên thực tế có thể cao hơ
 4. Dịch nghĩa tên danh mục một lần cho nhóm tên dịch nghĩa.
 5. Thêm nguồn thứ hai (truyen-dich-viet đã có crawler `biquge.py`).
 6. Tự thử lại khi danh mục đổi (đã làm).
+
+## Đo thật (2026-12-13)
+
+**Khớp truyện gốc** trên `docs/gold-catalog-50.jsonl` (40 tên Việt của truyện có trong danh mục 153 truyện, gán tay không
+dùng Unihan, cộng 10 truyện không có trong danh mục), Unihan 18.0:
+
+| Cách | Khớp đúng (trên 40 truyện có) | Khớp sai | Từ chối đúng (trên 10 truyện vắng) |
+| --- | --- | --- | --- |
+| Chỉ Hán Việt | 16 tự chấp nhận, 17 vào hàng chờ có đúng đáp án, 7 sót | 0 | 10 |
+| Thêm tên dịch nghĩa (`index-titles`) | 23 tự chấp nhận, 17 vào hàng chờ, 0 sót | 0 | 10 |
+| Thêm LLM chọn (`match --use-llm`) | 40 | 0 | 10 |
+
+Trước khi sửa lời nhắc chọn, LLM từng nhận truyện đồng nhân (斗破苍穹之无上之境) làm bản gốc của "Đấu Phá Thương Khung".
+
+`kVietnamese` thiếu nhiều: 86 trên 934 lượt chữ trong tên danh mục không có âm (65/153 tên bị ảnh hưởng, ví dụ 蛊, 问, 谁).
+Một bảng Hán Việt đầy đủ hơn sẽ tăng phần khớp 0 đồng.
+
+**Video YouTube thật** (mẫu 60 video, 58 có phụ đề): sau khi sửa lời nhắc, 7 video nói ra tên truyện thật; 48 ý tưởng
+còn lại chỉ có cốt truyện (`no_title`). Trước khi sửa, 41/58 "tên truyện" chỉ là tiêu đề video chép lại và 53 tên Trung do
+LLM tự dịch. Không video nào trong mẫu trùng danh mục 153 truyện; video "Cổ Chân Nhân" (ngoài mẫu) khớp đúng 蛊真人.
