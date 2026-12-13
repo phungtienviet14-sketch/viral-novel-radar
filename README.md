@@ -41,7 +41,7 @@ pip install -e .[dev,asr,tts]
 # ffmpeg và tesseract phải nằm trên PATH. Windows: winget install Gyan.FFmpeg ; scoop install tesseract
 # tải vie.traineddata (tessdata_fast) vào thư mục TESSDATA_PREFIX
 ```
-`vnradar extract` thử lần lượt: phụ đề có sẵn, rồi nhận giọng nói 10 phút đầu bằng faster-whisper (mặc định `large-v3-turbo`, tải khoảng 1,6 GB ở lần đầu; `VNR_ASR_MODEL=small` nhanh hơn nhưng hay sai tên; video không phải tiếng Việt thì đặt `VNR_ASR_LANG=` rỗng), rồi OCR chữ trên hình (video dưới 10 phút, `--no-ocr` để tắt).
+`vnradar extract` thử lần lượt: phụ đề có sẵn, rồi nhận giọng nói (10 phút đầu, video dài thêm 3 phút cuối) bằng faster-whisper (mặc định `large-v3-turbo`, tải khoảng 1,6 GB ở lần đầu; `VNR_ASR_MODEL=small` nhanh hơn nhưng hay sai tên; video không phải tiếng Việt thì đặt `VNR_ASR_LANG=` rỗng), rồi OCR chữ trên hình (video dưới 10 phút, `--no-ocr` để tắt).
 
 ```
 vnradar video                                   # liệt kê ý tưởng

@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from vnradar.extract.ocr import merge_lines, ocr_extractor
-from vnradar.extract.transcript import asr_extractor
+from vnradar.extract.transcript import asr_extractor, head_and_tail
 from vnradar.llm import deepseek_llm
 from vnradar.models import NovelIdea
 from vnradar.publish.package import rebuild_video, write_package
@@ -57,6 +57,13 @@ def test_asr_skips_video_when_recognition_crashes():
     def boom(p):
         raise RuntimeError("file hỏng")
     assert asr_extractor("https://youtu.be/abc", runner, boom) is None
+
+
+def test_asr_listens_to_start_and_end_of_long_audio():
+    one_minute = list(range(60))          # 1 "mẫu" mỗi giây
+    assert head_and_tail(one_minute * 13, 10, rate=1) == [one_minute * 13]
+    head, tail = head_and_tail(one_minute * 30, 10, rate=1)
+    assert len(head) == 600 and len(tail) == 180
 
 
 def test_captions_are_short_and_keep_every_word():

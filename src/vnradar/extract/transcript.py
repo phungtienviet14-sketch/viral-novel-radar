@@ -18,7 +18,8 @@ log = logging.getLogger(__name__)
 # (chạy 1,8 lần thời lượng), small 19% và sai tên nhân vật (0,7 lần), PhoWhisper-small 34% và rơi chữ. Tên truyện/nhân vật sai thì tra truyện gốc hỏng,
 # nên mặc định dùng turbo; máy yếu hoặc cần nhanh: VNR_ASR_MODEL=small.
 DEFAULT_ASR_MODEL = "large-v3-turbo"
-MAX_ASR_MINUTES = 10             # bước rút ý tưởng chỉ đọc khoảng 12 nghìn ký tự đầu (~10 phút nói)
+MAX_ASR_MINUTES = 10             # bước rút ý tưởng đọc khoảng 9 nghìn ký tự đầu...
+TAIL_ASR_MINUTES = 3             # ...cộng đoạn cuối, vì tên truyện hay được nói ở cuối video
 MIN_SPEECH_WORDS = 30            # ít hơn thế coi như video không có lời (nhạc nền): để OCR thử
 
 
@@ -72,6 +73,14 @@ def captions_extractor(url: str, runner: Callable = subprocess.run, langs: str =
     return None
 
 
+def head_and_tail(samples, max_minutes: int, rate: int = 16000) -> list:
+    """Đoạn đầu; phần còn lại dài hơn đoạn cuối thì lấy đầu + cuối, không nghe lặp phần nào."""
+    head, tail = max_minutes * 60 * rate, TAIL_ASR_MINUTES * 60 * rate
+    if len(samples) <= head + tail:
+        return [samples]
+    return [samples[:head], samples[-tail:]]
+
+
 @lru_cache(maxsize=1)
 def _load_model(name: str):
     from faster_whisper import WhisperModel      # phụ thuộc tùy chọn: pip install vnradar[asr]
@@ -79,13 +88,16 @@ def _load_model(name: str):
 
 
 def _faster_whisper_transcribe(audio: Path, max_minutes: int = MAX_ASR_MINUTES) -> str:
-    """Nhận dạng tối đa `max_minutes` phút đầu."""
+    """Nhận dạng `max_minutes` phút đầu, video dài hơn thì thêm TAIL_ASR_MINUTES phút cuối."""
     from faster_whisper.audio import decode_audio
-    samples = decode_audio(str(audio), sampling_rate=16000)[: max_minutes * 60 * 16000]
+    parts = head_and_tail(decode_audio(str(audio), sampling_rate=16000), max_minutes)
     model = _load_model(os.environ.get("VNR_ASR_MODEL") or DEFAULT_ASR_MODEL)
-    segments, _ = model.transcribe(samples, language=os.environ.get("VNR_ASR_LANG", "vi") or None,
-                                   vad_filter=True, beam_size=1, condition_on_previous_text=False)
-    text = " ".join(seg.text.strip() for seg in segments)
+    texts: list[str] = []
+    for samples in parts:
+        segments, _ = model.transcribe(samples, language=os.environ.get("VNR_ASR_LANG", "vi") or None,
+                                       vad_filter=True, beam_size=1, condition_on_previous_text=False)
+        texts += [seg.text.strip() for seg in segments]
+    text = " ".join(texts)
     return text if len(text.split()) >= MIN_SPEECH_WORDS else ""
 
 
