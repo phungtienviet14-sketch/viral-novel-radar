@@ -3,70 +3,46 @@
 AN TOÀN: trang KHÔNG có đăng nhập. Vì vậy chỉ bind loopback (127.0.0.1/::1/localhost), từ chối host khác,
 kiểm Host (chống DNS rebinding) và Origin + token CSRF cho mọi thao tác ghi. Trang chỉ ĐỔI TRẠNG THÁI trong SQLite
 (duyệt/sửa/từ chối nháp, xử lý hàng chờ, dừng khẩn cấp); không có đường nào đăng bài thật hay gọi YouTube/DeepSeek.
-Dữ liệu video/truyện là dữ liệu không tin cậy: mọi chuỗi đi qua `esc()`, mọi URL qua `safe_url()`."""
+Dữ liệu video/truyện là dữ liệu không tin cậy: mọi chuỗi đi qua `esc()`, mọi URL qua `safe_url()`.
+
+Các trang chỉ xem nằm ở `web_pages.py`; số liệu gộp từ `vnr.db` và kho đợt cũ (`history.db`) ở `dashboard.py`."""
 from __future__ import annotations
 import hmac
-import html
 import ipaddress
 import json
 import os
 import re
 import secrets
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
+from . import dashboard, web_pages
 from .comment.moderation import POSTING_KINDS, DraftQueue
 from .config import Settings
-from .discover.base import views_per_hour
-from .models import Stage
+from .history import History, history_path
 from .pipeline import dismiss, resolve_manual, unmatched_stats
 from .publish.similarity import ngram_overlap
+from .source.hanviet import load_rows
 from .store import Store, utcnow
+from .web_html import CSS, PAGE, card, esc, link, num, safe_url, table, tile
+from .web_pages import REASONS
 
-PAGE = 50
 MAX_BODY = 256 * 1024
 MAX_TEXT = 5000
 OVERLAP_MAX = 0.10                       # cùng ngưỡng với publish.script.write_script
 PKG_ID = re.compile(r"^[0-9a-f]{16}$")
-REASONS = {
-    "no_title": "Video không nói rõ tên truyện",
-    "no_index": "Chưa có danh mục hoặc dữ liệu Hán Việt để tra",
-    "not_in_catalog": "Không thấy trong danh mục (truyện Hàn/Nhật, chưa nạp, hoặc tên Việt đổi hẳn)",
-    "ambiguous": "Có ứng viên gần giống nhưng chưa đủ chắc",
-    "llm_declined": "Có ứng viên nhưng DeepSeek không dám chọn",
-    "manual": "Do người nhập tay",
-}
-STAGES = {"discovered": "mới quét", "text_extracted": "đã có phụ đề", "idea_extracted": "đã rút ý tưởng",
-          "source_matched": "đã khớp truyện gốc", "handed_off": "đã đề xuất dịch", "rejected": "đã loại"}
 DRAFT_STATUS = {"pending": "chờ duyệt", "approved": "đã duyệt", "rejected": "đã từ chối", "posted": "đã đăng",
                 "dry_run": "chạy thử (không đăng)", "failed": "lỗi khi đăng"}
 KIND = {"comment": "Bình luận", "reply": "Trả lời"}
-CSS = """body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f5f5f7;color:#1d1d1f}
-header{background:#1d1d1f;color:#fff;padding:.6rem 1.2rem;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
-header a{color:#cfd8ff;text-decoration:none}header a.on{color:#fff;font-weight:700}
-header form{margin-left:auto}main{max-width:1100px;margin:1rem auto;padding:0 1rem}
-.card{background:#fff;border-radius:8px;padding:.9rem 1.1rem;margin:.8rem 0;box-shadow:0 1px 2px #0002}
-.banner{background:#b00020;color:#fff;padding:.5rem 1.2rem}.msg{background:#e6f4ea;border:1px solid #9ad0a8;padding:.5rem 1rem;border-radius:6px}
-.err{background:#fdecea;border-color:#f0a8a0}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid #eee;vertical-align:top}
-textarea{width:100%;min-height:5rem;box-sizing:border-box}input[type=text]{width:100%;box-sizing:border-box}
-button{cursor:pointer;padding:.3rem .7rem}.danger{background:#b00020;color:#fff;border:0;border-radius:4px}
-.ok{background:#1a7f37;color:#fff;border:0;border-radius:4px}.muted{color:#666;font-size:13px}.tag{padding:1px 7px;border-radius:9px;background:#eee;font-size:13px}
-.bar{height:10px;background:#ddd;border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:#1a7f37}.bar i.hi{background:#b00020}"""
-NAV = [("/", "Tổng quan"), ("/review", "Chờ duyệt ý tưởng"), ("/drafts", "Nháp bình luận"), ("/packages", "Nháp video"),
-       ("/videos", "Video & ý tưởng")]
-
-
-def esc(s) -> str:
-    return html.escape(str(s if s is not None else ""), quote=True)
-
-
-def safe_url(u: str) -> str:
-    """Chỉ cho http(s) làm href; mọi thứ khác (javascript:, data:...) thành '#'."""
-    u = (u or "").strip()
-    return u if re.match(r"^https?://[^\s\"'<>]+$", u) else "#"
+NAV = [("/", "Tổng quan"), ("/links", "Link bản dịch"), ("/videos", "Video"), ("/excluded", "Video bị loại"), ("/novels", "Truyện tìm được"),
+       ("/review", "Chờ duyệt"), ("/proposals", "Đề xuất dịch"), ("/drafts", "Bình luận"), ("/packages", "Video nháp"),
+       ("/costs", "Quota & chi phí"), ("/experiments", "Thử nghiệm")]
+PACKAGE_STATUS = {"pending_review": "chờ duyệt", "needs_review": "độ giống cao, cần xem kỹ", "approved": "đã duyệt",
+                  "rejected": "đã từ chối", "preview": "bản xem thử (không đăng)"}
 
 
 def is_loopback(host: str) -> bool:
@@ -99,6 +75,8 @@ class App:
         self.token = token or secrets.token_urlsafe(24)
         self.allowed_hosts = allowed_hosts            # None = không kiểm Host (chỉ cho test)
         self.cost = llm_cost_per_call if llm_cost_per_call is not None else float(os.environ.get("VNR_LLM_COST_PER_CALL", "0.0005"))
+        self.history = history_path(settings.db)
+        self._authors: tuple = (None, {})             # (dấu thời gian các file danh mục, URL -> tác giả)
 
     # ------------------------------------------------------------------ vào/ra
     def handle(self, method: str, target: str, headers: dict[str, str], body: bytes = b"") -> Response:
@@ -166,6 +144,93 @@ class App:
                 f'<td>{state}</td></tr>')
 
     def page_home(self, st: Store, q: dict) -> Response:
+        data = self._data(st)
+        kinds = Counter(r.kind for r in data.videos)
+        excluded = sum(bool(r.excluded) for r in data.videos)
+        ideas = sum(len(r.ideas) for r in data.videos)
+        novels = Counter(n.status for n in data.novels)
+        hint = " · ".join(f"{label} {num(kinds[k])}" for k, label in dashboard.KINDS.items() if kinds[k])
+        found = [e for e in data.links if e.status == "found"]
+        owned = sum(e.status == "owned" for e in data.links)
+        tiles = "".join([
+            tile(num(len(found)), "Truyện có link bản dịch", f"bạn đã có file: {num(owned)}" if owned else "",
+                 "/links?status=found"),
+            tile(num(len(data.videos)), "Video đã biết", hint, "/videos"),
+            tile(num(excluded), "Video bị loại", "phim, truyện tranh, truyện Việt…", "/excluded"),
+            tile(num(ideas), "Ý tưởng rút được", f"từ {num(sum(bool(r.ideas) for r in data.videos))} video", "/videos?status=waiting"),
+            tile(num(novels["matched"]), "Truyện đã khớp gốc", "tên Trung + link", "/novels?status=matched"),
+            tile(num(novels["candidates"]), "Có ứng viên", "cần người chọn", "/novels?status=candidates"),
+            tile(num(novels["unmatched"] + novels["name_only"]), "Chưa khớp", "gồm cả truyện mới có tên Việt", "/novels?status=unmatched"),
+            tile(num(len(data.proposals)), "Đề xuất dịch đã ghi", "file, chưa rõ web đã nhận", "/proposals"),
+            tile(num(len(st.drafts("pending"))), "Bình luận chờ duyệt", "", "/drafts"),
+            tile(num(len(self._packages())), "Video nháp", "", "/packages"),
+        ])
+        matched = [n for n in data.novels if n.status == "matched"][:12]
+        novel_rows = [f'<tr><td>{esc(n.title_vi or "—")}</td><td>{link(n.url, n.title_zh)}</td><td>{esc(n.author)}</td>'
+                      f'<td class="n">{num(len(n.videos))}</td><td class="n">{num(n.vph)}</td></tr>' for n in matched]
+        top = [r for r in data.videos if not r.excluded][:10]
+        run_rows = [f'<tr><td><a href="{esc("/videos?" + urlencode({"run": x["run"]}))}">{esc(x["run"])}</a></td><td class="n">{num(x["videos"])}</td>'
+                    f'<td class="n">{num(x["ideas"])}</td><td class="n">{num(x["matched"])}</td></tr>' for x in data.runs]
+        link_rows = [f'<tr><td><b>{esc(e.title_vi or "—")}</b><br>{esc(e.title_zh)}</td><td>{web_pages.vn_sites(e.links)}</td>'
+                     f'<td class="n">{num(len(e.videos))}</td><td class="n">{num(e.vph)}</td></tr>' for e in found[:12]]
+        body = (f'<div class="tiles">{tiles}</div>'
+                + card(table(["Truyện", "Đọc bản dịch ở", "#Video nguồn", "#Xem/giờ"], link_rows, "Chưa có link nào.")
+                       + '<p><a href="/links">Xem hết ở Link bản dịch</a></p>', "Truyện có link bản dịch")
+                + card(table(["Tên Việt", "Tên Trung", "Tác giả", "#Video", "#Xem/giờ"], novel_rows, "Chưa khớp được truyện nào."),
+                       "Truyện đã khớp gốc (xem hết ở Truyện tìm được)")
+                + '<h2>10 video đang lên nhanh nhất (đã bỏ video bị loại)</h2>'
+                + web_pages.video_table(top, "Chưa quét video nào.")
+                + self._quota_cards(st)
+                + card(table(["Đợt", "#Video", "#Có ý tưởng", "#Có truyện khớp"], run_rows, "Chưa có dữ liệu.")
+                       + '<p class="muted">Đợt cũ nhập bằng <code>vnradar import &lt;thư mục&gt;</code>; một video có thể thuộc nhiều đợt.</p>',
+                       "Số liệu lấy từ đâu"))
+        return self._page(st, "/", "Tổng quan", body, q)
+
+    # ------------------------------------------------------------------ các trang chỉ xem (web_pages.py)
+    def _data(self, st: Store) -> dashboard.Data:
+        hist = History(self.history)
+        try:
+            return dashboard.load(st, hist, Path(self.s.outbox), utcnow(), self._author_map())
+        finally:
+            hist.close()
+
+    def _author_map(self) -> dict[str, str]:
+        """URL truyện -> tác giả, từ danh mục và chỉ mục (đọc lại khi file đổi)."""
+        files = [p for p in (Path(self.s.index), Path(self.s.catalog)) if p.is_file()]
+        sig = tuple((str(p), p.stat().st_mtime_ns) for p in files)
+        if sig != self._authors[0]:
+            out: dict[str, str] = {}
+            for p in files:
+                try:
+                    out |= {r.url: r.author for r in load_rows(p) if r.author}
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+            self._authors = (sig, out)
+        return self._authors[1]
+
+    def page_links(self, st: Store, q: dict) -> Response:
+        return self._page(st, "/links", "Link bản dịch", web_pages.links_page(self._data(st), q), q)
+
+    def page_videos(self, st: Store, q: dict) -> Response:
+        return self._page(st, "/videos", "Video đã quét", web_pages.videos_page(self._data(st), q), q)
+
+    def page_excluded(self, st: Store, q: dict) -> Response:
+        return self._page(st, "/excluded", "Video bị loại và lý do", web_pages.excluded_page(self._data(st), q), q)
+
+    def page_novels(self, st: Store, q: dict) -> Response:
+        return self._page(st, "/novels", "Truyện tìm được", web_pages.novels_page(self._data(st), q), q)
+
+    def page_proposals(self, st: Store, q: dict) -> Response:
+        return self._page(st, "/proposals", "Đề xuất dịch", web_pages.proposals_page(self._data(st)), q)
+
+    def page_costs(self, st: Store, q: dict) -> Response:
+        body = self._quota_cards(st) + web_pages.costs_page(self._data(st), self.cost)
+        return self._page(st, "/costs", "Quota & chi phí", body, q)
+
+    def page_experiments(self, st: Store, q: dict) -> Response:
+        return self._page(st, "/experiments", "Số liệu thử nghiệm", web_pages.experiments_page(self._data(st)), q)
+
+    def _quota_cards(self, st: Store) -> str:
         s = self.s
         yt, llm = st.used_today(("youtube_quota",)), st.used_today(("llm_calls",))
         posted = st.used_today(POSTING_KINDS)
@@ -196,7 +261,7 @@ class App:
              f'<li>Tỉ lệ khớp truyện gốc: <b>{esc(rate)}</b> ({us["matched"]}/{us["ideas"]} ý tưởng)</li></ul></div>'
              f'<div class="card"><h2>7 ngày gần nhất</h2><table><tr><th>Ngày (UTC)</th><th>YouTube quota</th><th>Lượt DeepSeek</th>'
              f'<th>Đã đăng</th></tr>{hrows or "<tr><td colspan=4>Chưa có dữ liệu</td></tr>"}</table></div>')
-        return self._page(st, "/", "Tổng quan", c, q)
+        return c
 
     # ------------------------------------------------------------------ hàng chờ duyệt ý tưởng
     def page_review(self, st: Store, q: dict) -> Response:
@@ -328,7 +393,7 @@ class App:
         for pid, meta in pk:
             status = meta.get("status", "")
             script = _read(self.publish_dir / pid / "script.txt")
-            badge = f'<span class="tag">{esc({"pending_review": "chờ duyệt", "needs_review": "độ giống cao, cần xem kỹ", "approved": "đã duyệt", "rejected": "đã từ chối"}.get(status, status))}</span>'
+            badge = f'<span class="tag">{esc(PACKAGE_STATUS.get(status, status))}</span>'
             head = (f'<b>{esc(meta.get("title") or pid)}</b> {badge} · độ giống {esc(meta.get("overlap", "?"))} (ngưỡng {OVERLAP_MAX})'
                     f' · {"có" if meta.get("has_video") else "chưa có"} file video{" (cũ, cần dựng lại)" if meta.get("video_stale") else ""} · <a href="{esc(safe_url(str(meta.get("pinned_comment", ""))))}" rel="noreferrer noopener" target="_blank">liên kết truyện</a>')
             if status in ("pending_review", "needs_review"):
@@ -383,39 +448,9 @@ class App:
         if meta.get("has_video"):
             meta["video_stale"] = True        # file video cũ dựng từ kịch bản trước khi sửa: phải dựng lại
 
-    # ------------------------------------------------------------------ video & ý tưởng
-    def page_videos(self, st: Store, q: dict) -> Response:
-        vids = [v for stage in Stage for v in st.by_stage(stage)]
-        now = utcnow()
-        vids.sort(key=lambda v: -views_per_hour(v, now))
-        n, page = len(vids), max(1, _int(q.get("page"), 1))
-        us = unmatched_stats(st)
-        rate = f'{us["matched"] / us["ideas"]:.0%}' if us["ideas"] else "—"
-        head = (f'<div class="card">{n} video · {us["ideas"]} ý tưởng · đã khớp truyện gốc {us["matched"]} (<b>{esc(rate)}</b>) · '
-                f'chờ duyệt {us["open"]} · đã loại {us["dismissed"]}</div>')
-        rows = []
-        for v in vids[(page - 1) * PAGE: page * PAGE]:
-            ideas = ""
-            for i in st.ideas_of(v.key):
-                m, u = st.match_of(i.key), st.unmatched_of(i.key)
-                if m:
-                    state = f'khớp → {esc(m.title_zh)} <span class="muted">({esc(m.method)})</span>'
-                elif u and u.status == "dismissed":
-                    state = f'đã loại {esc(u.note)}'
-                elif u:
-                    state = f'chờ duyệt: {esc(REASONS.get(u.reason, u.reason))}'
-                else:
-                    state = "chưa tra"
-                ideas += (f'<li><b>{esc(i.title_vi or i.title_zh_guess or "(không rõ tên)")}</b> · {esc(i.genre or "?")} · tin cậy {i.confidence:.2f} · {state}'
-                          f'<br><span class="muted">{esc(i.premise)}</span></li>')
-            link = f'<a href="{esc(safe_url(v.url))}" rel="noreferrer noopener" target="_blank">{esc(v.title or v.url)}</a>'
-            rows.append(f'<tr><td>{link}<br><span class="muted">{esc(v.channel)}</span>'
-                        f'{f"<details><summary>{len(st.ideas_of(v.key))} ý tưởng</summary><ul>{ideas}</ul></details>" if ideas else ""}</td>'
-                        f'<td>{v.views}</td><td>{views_per_hour(v, now):.0f}</td><td>{esc(STAGES.get(v.stage.value, v.stage.value))}</td></tr>')
-        table = f'<div class="card"><table><tr><th>Video</th><th>View</th><th>View/giờ</th><th>Giai đoạn</th></tr>{"".join(rows) or "<tr><td colspan=4>Chưa quét video nào.</td></tr>"}</table></div>'
-        return self._page(st, "/videos", "Video & ý tưởng", head + table + _pager("/videos", page, n), q)
-
-    GET = {"/": page_home, "/review": page_review, "/drafts": page_drafts, "/packages": page_packages, "/videos": page_videos}
+    GET = {"/": page_home, "/links": page_links, "/videos": page_videos, "/excluded": page_excluded, "/novels": page_novels, "/review": page_review,
+           "/proposals": page_proposals, "/drafts": page_drafts, "/packages": page_packages, "/costs": page_costs,
+           "/experiments": page_experiments}
     POST = {"/review/pick": post_review_pick, "/review/manual": post_review_manual, "/review/dismiss": post_review_dismiss,
             "/drafts/act": post_drafts_act, "/packages/act": post_packages_act, "/stop": post_stop, "/resume": post_resume}
 
