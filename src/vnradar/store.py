@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS rate_log(id INTEGER PRIMARY KEY AUTOINCREMENT, kind T
 CREATE INDEX IF NOT EXISTS rate_log_kind_at ON rate_log(kind, at);
 CREATE TABLE IF NOT EXISTS account_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS exported(video_key TEXT PRIMARY KEY, sig TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS genres(video_key TEXT PRIMARY KEY, genre TEXT NOT NULL, channel_id TEXT NOT NULL, at TEXT NOT NULL);
 """
 
 
@@ -82,6 +83,24 @@ class Store:
                 self.save(v)
                 n += 1
         return n
+
+    # ---- thể loại video: nhớ để không trả tiền phân loại lại, và để biết kênh nào đăng truyện chữ ----
+    def genre_of(self, video_key: str) -> str | None:
+        r = self.db.execute("SELECT genre FROM genres WHERE video_key=?", (video_key,)).fetchone()
+        return r["genre"] if r else None
+
+    def save_genre(self, video_key: str, genre: str, channel_id: str = "", now: datetime | None = None) -> None:
+        self.db.execute("INSERT OR REPLACE INTO genres VALUES(?,?,?,?)",
+                        (video_key, genre, channel_id, (now or utcnow()).isoformat()))
+        self.db.commit()
+
+    def channels_of_genre(self, genre: str, min_videos: int = 2, min_share: float = 0.5, limit: int = 40) -> list[str]:
+        """Kênh có ít nhất `min_videos` video thuộc thể loại và từ `min_share` số video đã phân loại trở lên."""
+        rows = self.db.execute(
+            "SELECT channel_id, SUM(genre=?) AS n FROM genres WHERE channel_id != '' GROUP BY channel_id "
+            "HAVING n >= ? AND n * 1.0 / COUNT(*) >= ? ORDER BY n DESC, channel_id LIMIT ?",
+            (genre, min_videos, min_share, limit)).fetchall()
+        return [r["channel_id"] for r in rows]
 
     # ---- ideas / matches ----
     def replace_ideas(self, video_key: str, ideas: Iterable[NovelIdea]) -> None:

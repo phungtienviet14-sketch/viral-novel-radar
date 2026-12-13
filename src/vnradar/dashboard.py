@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .discover.filter import skip_reason
+from .discover.genre import NOVEL
 from .history import History
 from .models import SHORT_MAX_SECONDS, Stage, Video
 from .source.hanviet import title_key
@@ -177,10 +178,12 @@ def _excluded(d: dict, ideas: list[Idea]) -> tuple[str, str]:
         return d["skip_reason"], "bộ lọc lúc quét"
     if any(i.match for i in ideas):
         return "", ""
+    if (genre := d.get("genre")) and genre != NOVEL:
+        return genre, "phân loại thể loại"
     probe = Video(platform=d.get("platform", ""), video_id=d.get("video_id", ""), url=d.get("url", ""),
                   title=d.get("title", ""), channel=d.get("channel", ""), description=d.get("description", ""),
                   tags=d.get("tags", []))
-    if reason := skip_reason(probe):
+    if not d.get("genre") and (reason := skip_reason(probe)):
         return reason, "bộ lọc hiện tại"
     if reason := E1_LABELS.get(d.get("label", "")):
         return reason, "gắn nhãn khi thử E1"

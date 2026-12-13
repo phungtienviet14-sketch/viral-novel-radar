@@ -45,9 +45,10 @@ def step_discover(store: Store, d: Discoverer, query: str | list[str], limit: in
                 new += 1
                 if added is not None:
                     added.append(v)
-            elif v.duration and (old := store.get(v.key)) and old.duration is None:
-                old.duration = v.duration          # video quét từ trước khi có nhãn loại
-                store.save(old)
+            elif old := store.get(v.key):            # video quét từ trước khi có nhãn độ dài, thể loại
+                fill = {f: getattr(v, f) for f in ("duration", "genre", "channel_id") if getattr(v, f) and not getattr(old, f)}
+                if fill:
+                    store.save(old.model_copy(update=fill))
     return new
 
 

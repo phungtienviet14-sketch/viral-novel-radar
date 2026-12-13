@@ -27,6 +27,8 @@ class Video(BaseModel):
     published_at: datetime | None = None
     description: str = ""                # mô tả và thẻ của video: dùng để lọc phim/truyện tranh ngay khi quét
     tags: list[str] = Field(default_factory=list)
+    channel_id: str = ""
+    genre: str = ""                      # thể loại do bộ phân loại gán (discover/genre.py); "": chưa phân loại
     stage: Stage = Stage.DISCOVERED
     # Transcript của người khác chỉ giữ tạm để rút ý tưởng và kiểm độ giống; Store.purge_transcripts xóa sau N ngày.
     transcript: str = ""

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from collections import Counter
 from pathlib import Path
 import os
 import shutil
@@ -7,8 +8,9 @@ import typer
 from .comment.moderation import DraftQueue
 from .config import Settings, load_env
 from .discover.base import views_per_hour
+from .discover.genre import NOVEL, UNKNOWN, GenreClassifier, genre_skip
 from .discover.manual import from_urls
-from .discover.youtube import YouTube
+from .discover.youtube import ChannelUploads, YouTube
 from .extract.ocr import available as ocr_available, ocr_extractor
 from .extract.transcript import asr_extractor, captions_extractor
 from .history import History, history_path, import_paths
@@ -25,7 +27,7 @@ from .source.library import Library
 from .source.translations import Fetcher, Target, describe, load_targets, mark_owned, matched_targets, step_translations
 from .handoff.translator import proposal_rows, write_proposals_jsonl
 import json
-from .models import SourceMatch
+from .models import SourceMatch, Stage
 from .source.hanviet import HanVietIndex, Readings, dump_rows, evaluate, load_rows, load_source_rows, title_key, translate_titles
 from .solutions import BadURL, Catalog, export_rows, linked_targets, solve_url, ytdlp_metadata
 from .store import Store, utcnow
@@ -60,9 +62,13 @@ def discover(query: list[str] = typer.Option(None, "--query", help="Từ khóa, 
              days: int = typer.Option(30, help="Chỉ lấy video đăng trong N ngày (0 = mọi thời kỳ)."),
              min_vph: float = typer.Option(100, help="Ngưỡng viral của video dài: view mỗi giờ."),
              min_vph_short: float = typer.Option(100, help="Ngưỡng viral của Shorts: view mỗi giờ."),
-             keep_all: bool = typer.Option(False, "--keep-all", help="Giữ cả phim, hoạt hình và truyện tranh.")):
-    """Quét YouTube (cần YOUTUBE_API_KEY), Shorts trước rồi tới video dài. Mỗi từ khóa một lượt tìm cho mỗi loại
-    (Google cho 100 lượt tìm/ngày). Mặc định chỉ giữ video truyện chữ."""
+             keep_all: bool = typer.Option(False, "--keep-all", help="Giữ cả phim, hoạt hình và truyện tranh."),
+             ai: bool = typer.Option(True, help="Phân loại thể loại bằng DeepSeek (xem cả khung hình); --no-ai chỉ lọc bằng luật, 0 đồng, kém chính xác."),
+             channels: int = typer.Option(40, help="Quét thêm video mới của tối đa N kênh đăng truyện chữ (0 để tắt)."),
+             channel_videos: int = typer.Option(50, help="Số video mới nhất lấy ở mỗi kênh đó.")):
+    """Quét YouTube (cần YOUTUBE_API_KEY) đủ mọi độ dài, từ Shorts tới video nhiều giờ. Mỗi từ khóa một lượt tìm cho
+    mỗi nhóm độ dài (Google cho 100 lượt tìm/ngày), rồi lấy video mới của các kênh đã thấy đăng truyện chữ. Mỗi video
+    được gán thể loại; chỉ giữ truyện chữ."""
     if kind not in KINDS:
         raise typer.BadParameter("--kind phải là shorts, long hoặc all")
     s, st = _ctx()
@@ -72,20 +78,43 @@ def discover(query: list[str] = typer.Option(None, "--query", help="Từ khóa, 
     skipped: list = []
     added: list = []
     seen: set = set()
-    # Lượt "short" xin API video dưới 4 phút; lượt "" không giới hạn thời lượng.
-    passes = {"shorts": ["short"], "long": [""], "all": ["short", ""]}[kind]
+    # Ba nhóm độ dài của API: dưới 4 phút, 4–20 phút, trên 20 phút.
+    passes = {"shorts": ["short"], "long": ["medium", "long"], "all": ["short", "medium", "long"]}[kind]
+    failed: list[str] = []
+    classifier = None
+    skip = {"skip": None} if keep_all else {}
+    if ai and not keep_all:
+        if s.deepseek_key:
+            classifier = GenreClassifier(s.deepseek_key, guard=QuotaGuard(st, "genre_calls", s.genre_daily_calls))
+            skip = {"skip": genre_skip(classifier, st.genre_of,
+                                       lambda v: st.save_genre(v.key, v.genre, v.channel_id), failed)}
+        else:
+            typer.echo("thiếu DEEPSEEK_API_KEY: lọc bằng luật, kém chính xác (nhiều phim và hoạt hình lọt qua)")
+    options = dict(min_views_per_hour=min_vph, min_views_per_hour_short=min_vph_short, skipped=skipped, added=added,
+                   seen=seen, only_kind=KINDS[kind], **skip)
     try:
         for duration in passes:
             yt = YouTube(s.youtube_key, quota=quota, max_age_days=days, video_duration=duration)
-            step_discover(st, yt, query or QUERIES, limit, min_views_per_hour=min_vph,
-                          min_views_per_hour_short=min_vph_short, skipped=skipped, added=added, seen=seen,
-                          only_kind=KINDS[kind], **({"skip": None} if keep_all else {}))
+            step_discover(st, yt, query or QUERIES, limit, **options)
+        if classifier and channels > 0:
+            yt = YouTube(s.youtube_key, quota=quota, max_age_days=days)
+            novel = st.channels_of_genre(NOVEL, limit=channels)
+            if novel:
+                typer.echo(f"quét thêm video mới của {len(novel)} kênh truyện chữ")
+                step_discover(st, ChannelUploads(yt), novel, channel_videos, **options)
     except QuotaExceeded as e:
         typer.echo(f"dừng giữa chừng: {e}. Video đã quét được giữ lại.")
     hist = History(history_path(s.db))
     hist.add_skipped(skipped)                  # để trang quản lý hiện video bị loại và lý do
     hist.close()
     typer.echo(f"video mới: {len(added)}; bỏ {len(skipped)} video không phải truyện chữ (--keep-all để giữ)")
+    if skipped:
+        typer.echo("bỏ theo thể loại: " + ", ".join(f"{g} {n}" for g, n in Counter(r for r, _ in skipped).most_common()))
+    if failed:
+        typer.echo(f"CHÚ Ý: {len(failed)} video chưa phân loại được (lỗi hoặc hết hạn mức DeepSeek), lần quét sau thử lại")
+    if classifier:
+        u = classifier.usage
+        typer.echo(f"DeepSeek phân loại: {u['prompt_tokens']} token vào, {u['completion_tokens']} token ra")
     for reason, v in skipped:
         typer.echo(f"  [{reason}] {v.title[:70]} ({v.channel})")
     now = utcnow()
@@ -95,6 +124,34 @@ def discover(query: list[str] = typer.Option(None, "--query", help="Từ khóa, 
             typer.echo(f"{label} mới: {len(group)}, đứng đầu theo view/giờ:")
             for i, v in enumerate(group[:10], 1):
                 typer.echo(f"  {i}. {views_per_hour(v, now):.0f}/giờ  {v.title[:70]}  {v.url}")
+
+
+@app.command()
+def genres(apply: bool = typer.Option(False, "--apply", help="Loại hẳn video không phải truyện chữ khỏi hàng xử lý.")):
+    """Phân loại thể loại cho video đã nằm trong kho từ trước. Mặc định chỉ liệt kê, không đổi trạng thái video."""
+    s, st = _ctx()
+    if not s.deepseek_key:
+        raise typer.BadParameter("thiếu DEEPSEEK_API_KEY")
+    classify = GenreClassifier(s.deepseek_key, guard=QuotaGuard(st, "genre_calls", s.genre_daily_calls))
+    failed: list[str] = []
+    skip = genre_skip(classify, st.genre_of, lambda v: st.save_genre(v.key, v.genre, v.channel_id), failed)
+    count: Counter = Counter()
+    for stage in (x for x in Stage if x != Stage.REJECTED):
+        for v in st.by_stage(stage):
+            if v.platform != "youtube":
+                continue
+            reason = skip(v)
+            count[reason or NOVEL] += 1
+            if reason == UNKNOWN:
+                continue
+            if reason:
+                typer.echo(f"  [{reason}] {v.title[:70]} ({v.channel})")
+                if apply:
+                    v.skip, v.stage = reason, Stage.REJECTED
+            st.save(v)
+    typer.echo(", ".join(f"{g}: {n}" for g, n in count.most_common()) or "không có video nào")
+    typer.echo(f"DeepSeek: {classify.usage['prompt_tokens']} token vào, {classify.usage['completion_tokens']} token ra"
+               + ("" if apply else ". Chưa loại video nào (thêm --apply để loại)."))
 
 
 @app.command("import")

@@ -20,7 +20,7 @@ from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
 from .discover.base import views_per_hour
-from .discover.filter import skip_reason
+from .discover.genre import drop_reason
 from .extract.transcript import Extractor, extract_text
 from .extract.ytdlp import TIKTOK_HOSTS, base_cmd
 from .ideas.extractor import description_hints, extract_ideas
@@ -391,7 +391,7 @@ def solve_url(store: Store, url: str, *, index: SourceIndex, cat: Catalog, extra
             raise BadURL("không mở được link TikTok rút gọn")
         v = Video(platform=platform, video_id=vid, url=clean)
     store.upsert(v)
-    if reason := skip_reason(v):
+    if reason := drop_reason(v):
         v.skip, v.stage = reason, Stage.REJECTED
         store.save(v)
         return video_row(store, v, cat, now)

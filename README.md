@@ -8,7 +8,7 @@ Thiết kế: [docs/PLAN.md](docs/PLAN.md). Thiết kế tổng thể 3 hệ th�
 - **Chỉ lấy ý tưởng từ video của người khác, không đăng lại.** Video riêng dựng từ `NovelIdea`; transcript người khác không vào lời nhắc, có cổng kiểm độ giống và bị xóa sau 7 ngày.
 - **Mọi thứ đăng ra ngoài mặc định chạy thử (dry-run) và chờ duyệt.** Hạn mức ngày và công tắc dừng nằm trong SQLite.
 - **Không tự dịch.** Radar chỉ ghi đề xuất (`outbox` hoặc `handoff --jsonl`); web dịch đưa vào hàng chờ duyệt `/admin/proposals`, dịch do người bật tay ở `truyen-dich-viet`. Xem `docs/NOI-VOI-WEB-DICH.md`.
-- **Không chi tiền:** YouTube Data API và yt-dlp miễn phí; DeepSeek chỉ khi cần (luật chạy trước).
+- **Chi ít:** YouTube Data API và yt-dlp miễn phí; DeepSeek dùng để phân loại thể loại (khoảng 0,35 USD mỗi 1.000 video mới) và khi luật rút ý tưởng không đủ.
 
 ```
 src/vnradar/
@@ -31,7 +31,7 @@ cp .env.example .env
 vnradar index-source                # một lần (và thỉnh thoảng làm mới): chỉ mục tên truyện piaotia
 vnradar discover | extract | ideas | match | handoff [--jsonl F] | video | links | queue | approve <id> | stop | resume
 ```
-**Lọc lúc quét:** radar chỉ cần truyện chữ, nên `discover` bỏ phim ngắn, review phim, hoạt hình, kể lại truyện tranh và truyện đời người Việt tự viết theo tiêu đề, tên kênh, mô tả và thẻ, rồi in ra những video đã bỏ. `--keep-all` để giữ hết. Luật nằm ở `discover/filter.py`.
+**Lọc lúc quét:** radar chỉ cần truyện chữ. `discover` quét mọi độ dài (Shorts tới video nhiều giờ) và video mới của các kênh đăng truyện chữ, rồi DeepSeek xem tiêu đề, mô tả, ảnh đại diện và 3 khung hình để gán thể loại: truyện chữ, truyện tranh, phim, hoạt hình, truyện Việt, khác. Chỉ truyện chữ được giữ; video bỏ được in ra kèm thể loại. `--no-ai` chỉ lọc bằng luật (`discover/filter.py`, 0 đồng), `--keep-all` giữ hết. `vnradar genres` phân loại video đã lưu từ trước. Số đo ở [docs/PHAN-LOAI-THE-LOAI.md](docs/PHAN-LOAI-THE-LOAI.md).
 
 **Nguồn tra truyện gốc:** `match` dùng danh mục web dịch (`VNR_CATALOG`) cộng chỉ mục rộng hơn (`VNR_INDEX`, mặc định `data/index.piaotia.jsonl`) nếu đã dựng. `index-source` chỉ đọc tên, tác giả, link ở trang liệt kê, giãn 2 giây mỗi trang, không tải chương. Truyện khớp mà chưa có trong thư viện web dịch thì thành đề xuất.
 
