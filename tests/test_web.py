@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 
 from vnradar.config import Settings
+from vnradar.history import History
 from vnradar.models import NovelIdea, SourceMatch, Stage, Unmatched, Video
 from vnradar.store import Store
 from vnradar.web import App, esc, is_loopback, make_server, safe_url
@@ -263,3 +264,75 @@ def test_empty_database_renders_every_page(env):
     app, _, _ = env
     for p in ("/", "/review", "/drafts", "/packages", "/videos"):
         assert get(app, p).status == 200
+
+
+# ---- các trang chỉ xem và số liệu đợt cũ ----
+PAGES = ("/", "/videos", "/excluded", "/novels", "/review", "/proposals", "/drafts", "/packages", "/costs", "/experiments")
+
+
+def old_data(app, title="Truyện cũ"):
+    """Một video đợt cũ (khớp truyện gốc), một video bị bộ lọc bỏ và một đề xuất, nằm ở history.db."""
+    hist = History(app.history)
+    hist.merge_video("youtube:old", {
+        "platform": "youtube", "video_id": "old", "url": "https://www.youtube.com/shorts/old", "title": title,
+        "views": 12345, "runs": ["v6"], "ideas": [{"idx": 0, "title_vi": "Tiên Nghịch", "genre": "tiên hiệp", "confidence": 0.9}],
+        "matches": {"youtube:old#0": {"title_zh": "仙逆", "source_url": "https://p/1", "source_site": "piaotia", "score": 1.0,
+                                      "method": "hanviet"}}, "queue": {}})
+    hist.merge_video("youtube:film", {"platform": "youtube", "video_id": "film", "url": "https://y/film", "title": "Review phim kinh dị",
+                                      "views": 7, "runs": ["v6"]})
+    hist.put("proposal", "https://p/1", {"source_url": "https://p/1", "title_zh": "仙逆", "title_vi": "Tiên Nghịch", "author": "耳根",
+                                         "evidence": {"videos": ["https://www.youtube.com/shorts/old"], "score": 1.0}, "runs": ["v6"]})
+    hist.commit()
+    hist.close()
+
+
+def body(app, path):
+    r = get(app, path)
+    assert r.status == 200, path
+    return r.body.decode()
+
+
+def test_old_runs_show_up_on_every_read_page(env):
+    app, _, _ = env
+    old_data(app)
+    home = body(app, "/")
+    assert "Truyện cũ" in home and "仙逆" in home and "v6" in home
+    videos = body(app, "/videos")
+    assert "12.345" in videos and "khớp →" in videos and "Shorts (1)" in videos and "bị loại" in videos
+    excluded = body(app, "/excluded")
+    assert "Review phim kinh dị" in excluded and "phim" in excluded and "Truyện cũ" not in excluded
+    novels = body(app, "/novels")
+    assert "Tiên Nghịch" in novels and "耳根" in novels and "Review phim" not in novels
+    proposals = body(app, "/proposals")
+    assert "仙逆" in proposals and "không biết web dịch đã nhận" in proposals
+    for p in PAGES:
+        body(app, p)
+
+
+def test_search_and_filters(env):
+    app, _, _ = env
+    old_data(app)
+    assert "Truyện cũ" in body(app, "/videos?q=tien+nghich")                 # gõ không dấu vẫn thấy theo tên ý tưởng
+    assert "Truyện cũ" not in body(app, "/videos?q=khong-co-truyen-nay")
+    assert "Truyện cũ" not in body(app, "/videos?status=excluded")
+    assert "Truyện cũ" in body(app, "/videos?run=v6&sort=views&source=youtube")
+    assert "Tiên Nghịch" not in body(app, "/novels?status=unmatched&q=tien")
+    assert body(app, "/videos?page=999&sort=la&kind=la&status=la")
+
+
+def test_read_pages_escape_old_data_and_search_box(env):
+    app, _, _ = env
+    old_data(app, title='<script>alert(1)</script>')
+    for p in PAGES:
+        for suffix in ("", '?q=%22%3E%3Cscript%3Ealert(2)%3C/script%3E', "?run=%22%3E%3Cscript%3E", "?reason=%3Cscript%3E"):
+            assert "<script>" not in body(app, p + suffix), (p, suffix)
+
+
+def test_read_pages_never_write_to_the_pipeline_database(env):
+    app, st, _ = env
+    old_data(app)
+    seed(st)
+    before = list(st.db.iterdump())
+    for p in PAGES:
+        body(app, p)
+    assert list(Store(app.s.db).db.iterdump()) == before
