@@ -35,6 +35,7 @@ class Settings:
     outbox: str
     catalog: str
     unihan: str = "data/Unihan_Readings.txt"
+    index: str = "data/index.piaotia.jsonl"      # chỉ mục nguồn rộng hơn kho web dịch (`vnradar index-source`)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -43,6 +44,8 @@ class Settings:
                    db=e("VNR_DB", "data/vnr.db"), comment_daily_limit=int(e("VNR_COMMENT_DAILY_LIMIT", "5")),
                    comment_dry_run=e("VNR_COMMENT_DRY_RUN", "1") != "0",
                    youtube_daily_quota=int(e("VNR_YOUTUBE_DAILY_QUOTA", "9000")),
-                   llm_daily_calls=int(e("VNR_LLM_DAILY_CALLS", "200")),
+                   # ~4 lượt mỗi video: 400 lượt là ~100 video, tối đa khoảng 0,4 USD/ngày ở giá cao điểm
+                   llm_daily_calls=int(e("VNR_LLM_DAILY_CALLS", "400")),
                    outbox=e("VNR_OUTBOX", "data/outbox"), catalog=e("VNR_CATALOG", "data/catalog.jsonl"),
-                   unihan=e("VNR_UNIHAN", "data/Unihan_Readings.txt"))
+                   unihan=e("VNR_UNIHAN", "data/Unihan_Readings.txt"),
+                   index=e("VNR_INDEX", "data/index.piaotia.jsonl"))

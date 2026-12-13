@@ -16,13 +16,14 @@ from .publish.render import default_tts
 from .publish.script import write_script
 from .pipeline import (catalog_sig, dismiss, resolve_manual, step_discover, step_extract, match_states, step_handoff, step_ideas,
                        step_match, unmatched_stats)
-from .quota import QuotaGuard
+from .quota import QuotaExceeded, QuotaGuard
+from .source import piaotia
 from .source.finder import CatalogIndex
 from .source.library import Library
 from .handoff.translator import proposal_rows, write_proposals_jsonl
 import json
 from .models import SourceMatch
-from .source.hanviet import HanVietIndex, Readings, dump_rows, evaluate, load_rows, title_key, translate_titles
+from .source.hanviet import HanVietIndex, Readings, dump_rows, evaluate, load_rows, load_source_rows, title_key, translate_titles
 from .store import Store
 
 # Windows: khi stdout bị chuyển vào file/pipe, Python dùng cp1252 và sập lúc in tiếng Việt/chữ Hán.
@@ -40,16 +41,22 @@ def _ctx() -> tuple[Settings, Store]:
 
 
 @app.command()
-def discover(query: str = "review truyện chữ", limit: int = 20,
+def discover(query: str = "truyện audio huyền huyễn tu tiên", limit: int = 20,
              days: int = typer.Option(30, help="Chỉ lấy video đăng trong N ngày (0 = mọi thời kỳ)."),
-             min_vph: float = typer.Option(100, help="Ngưỡng viral: view mỗi giờ.")):
-    """Quét YouTube (cần YOUTUBE_API_KEY; tốn ~101 đơn vị quota)."""
+             min_vph: float = typer.Option(100, help="Ngưỡng viral: view mỗi giờ."),
+             keep_all: bool = typer.Option(False, "--keep-all", help="Giữ cả phim, hoạt hình và truyện tranh.")):
+    """Quét YouTube (cần YOUTUBE_API_KEY; tốn ~101 đơn vị quota). Mặc định chỉ giữ video truyện chữ."""
     s, st = _ctx()
     if not s.youtube_key:
         raise typer.BadParameter("thiếu YOUTUBE_API_KEY")
     yt = YouTube(s.youtube_key, quota=QuotaGuard(st, "youtube_quota", s.youtube_daily_quota),
                  max_age_days=days)
-    typer.echo(f"video mới: {step_discover(st, yt, query, limit, min_views_per_hour=min_vph)}")
+    skipped: list = []
+    n = step_discover(st, yt, query, limit, min_views_per_hour=min_vph, skipped=skipped,
+                      **({"skip": None} if keep_all else {}))
+    typer.echo(f"video mới: {n}; bỏ {len(skipped)} video không phải truyện chữ (--keep-all để giữ)")
+    for reason, v in skipped:
+        typer.echo(f"  [{reason}] {v.title[:70]} ({v.channel})")
 
 
 @app.command("add-urls")
@@ -75,27 +82,39 @@ def ideas(use_llm: bool = typer.Option(True, help="Tắt để chỉ dùng luậ
     """Rút ý tưởng: luật trước, DeepSeek sau (cần DEEPSEEK_API_KEY)."""
     s, st = _ctx()
     llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls)) if use_llm and s.deepseek_key else None
-    typer.echo(f"ý tưởng: {step_ideas(st, llm, max_chunks)}")
+    try:
+        typer.echo(f"ý tưởng: {step_ideas(st, llm, max_chunks)}")
+    except QuotaExceeded as e:
+        typer.echo(f"dừng: {e}. Video đã xử lý được giữ lại; chạy tiếp vào ngày mai hoặc tăng VNR_LLM_DAILY_CALLS.")
+        raise typer.Exit(1)
 
 
 @app.command()
 def match(use_llm: bool = typer.Option(False, help="Cho DeepSeek CHỌN trong ≤5 ứng viên khi Hán Việt chưa đủ chắc (vài xu).")):
-    """Tra truyện gốc trong danh mục JSONL (VNR_CATALOG); có file Unihan (VNR_UNIHAN) thì tra Hán Việt ngược trước."""
+    """Tra truyện gốc trong danh mục JSONL (VNR_CATALOG) và chỉ mục rộng hơn (VNR_INDEX, nếu có);
+    có file Unihan (VNR_UNIHAN) thì tra Hán Việt ngược trước."""
     s, st = _ctx()
-    cat, hv = Path(s.catalog), None
+    rows, hv = _rows(s), None
     uni = Path(s.unihan)
     if uni.exists():
-        hv = HanVietIndex(load_rows(cat), Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt")))
+        hv = HanVietIndex(rows, Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt")))
     llm = deepseek_llm(s.deepseek_key, guard=QuotaGuard(st, "llm_calls", s.llm_daily_calls)) if use_llm and s.deepseek_key else None
-    idx = CatalogIndex.from_jsonl(cat)
+    idx = CatalogIndex([(r.title_zh, r.site, r.url) for r in rows])
     typer.echo(f"khớp: {step_match(st, idx, hv=hv, llm=llm, sig=catalog_sig(idx.rows))}  (chưa khớp: `vnradar review`)")
+
+
+def _rows(s: Settings) -> list:
+    try:
+        return load_source_rows(Path(s.catalog), Path(s.index))
+    except FileNotFoundError as e:
+        raise typer.BadParameter(str(e))
 
 
 def _hv(s: Settings) -> HanVietIndex:
     uni = Path(s.unihan)
     if not uni.exists():
         raise typer.BadParameter(f"thiếu {uni}: tải Unihan.zip từ unicode.org, giải nén Unihan_Readings.txt (và Unihan_Variants.txt)")
-    return HanVietIndex(load_rows(Path(s.catalog)), Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt")))
+    return HanVietIndex(_rows(s), Readings.from_unihan(uni, uni.with_name("Unihan_Variants.txt")))
 
 
 @app.command()
@@ -134,7 +153,7 @@ def dismiss_cmd(idea_key: str, note: str = ""):
 def alias(title_vi: str, url: str):
     """Xác nhận tay: tên Việt này là truyện có URL này trong danh mục. Lần sau tra thẳng, không tốn LLM."""
     s, st = _ctx()
-    row = next((r for r in load_rows(Path(s.catalog)) if r.url == url), None)
+    row = next((r for r in _rows(s) if r.url == url), None)
     if not row:
         raise typer.BadParameter("URL không có trong danh mục")
     st.save_alias(title_key(title_vi), SourceMatch(idea_key="", title_zh=row.title_zh, source_site=row.site,
@@ -148,6 +167,17 @@ def eval_match(gold: Path):
     s, _ = _ctx()
     typer.echo(json.dumps(evaluate([json.loads(x) for x in gold.read_text(encoding="utf-8").splitlines() if x.strip()], _hv(s)),
                           ensure_ascii=False, indent=2))
+
+
+@app.command("index-source")
+def index_source(out: Path = typer.Option(None, help="Mặc định VNR_INDEX (data/index.piaotia.jsonl)."),
+                 max_pages: int = typer.Option(0, help="0 = đọc hết (~540 trang, 2 giây mỗi trang, khoảng 30 phút).")):
+    """Dựng chỉ mục tên truyện (tên, tác giả, link) từ trang liệt kê của piaotia. Không tải chương, không tốn tiền."""
+    s, _ = _ctx()
+    n = piaotia.build_index(out or Path(s.index), max_pages=max_pages,
+                            progress=lambda k, page, last, total: typer.echo(f"thể loại {k}, trang {page}/{last}: {total} truyện")
+                            if page % 20 == 0 or page == last else None)
+    typer.echo(f"chỉ mục có {n} truyện -> {out or s.index}")
 
 
 @app.command("index-titles")
@@ -168,8 +198,8 @@ def handoff(jsonl: Path = typer.Option(None, help="Ghi thêm một file JSONL ch
     s, st = _ctx()
     typer.echo(f"đề xuất: {step_handoff(st, Path(s.outbox))}")
     if jsonl:
-        cat = Path(s.catalog)
-        rows = load_rows(cat) if cat.exists() else []
+        cat, idx = Path(s.catalog), Path(s.index)
+        rows = load_source_rows(cat, idx) if cat.exists() or idx.exists() else []
         n = write_proposals_jsonl(proposal_rows(st, rows, Library(rows)), jsonl)
         typer.echo(f"{n} truyện chưa có trong thư viện web dịch -> {jsonl}")
 

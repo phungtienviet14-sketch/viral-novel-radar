@@ -36,7 +36,10 @@ class CatalogIndex:
         return [r for s, r in scored[:20] if s >= 0.4]
 
 
-def find_source(idea: NovelIdea, index: SourceIndex, min_score: float = 0.6) -> SourceMatch | None:
+MIN_ZH_SCORE = 0.9  # tên 4 chữ lệch 1 chữ (0,75) là truyện khác; chỉ mục 16.000 tên thì gần giống có rất nhiều
+
+
+def find_source(idea: NovelIdea, index: SourceIndex, min_score: float = MIN_ZH_SCORE) -> SourceMatch | None:
     """So khớp CHỈ khi có đoán tên Trung (so tên Việt với tên Trung bằng độ giống chuỗi là vô nghĩa).
     Không có tên Trung thì trả None: idea ở trạng thái needs_source, chờ người hoặc LLM bổ sung."""
     query = idea.title_zh_guess
