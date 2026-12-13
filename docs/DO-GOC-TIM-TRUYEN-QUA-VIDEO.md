@@ -5,13 +5,14 @@ Số liệu nền của radar **trước** khi làm các bước trong `docs/TIM
 
 ## Bộ video mẫu
 
-File [`lookup-gold.jsonl`](lookup-gold.jsonl): **20 video YouTube** (12 video dài, 8 Shorts), gồm 13 video đã dùng ở đợt
-thử E5 và 7 Shorts mới. Trong đó 12 video là truyện chữ Trung có đáp án, 7 video không phải truyện chữ (truyện tranh,
-manga, truyện Hàn, chuyện đời thường) và 1 video chưa xác định được truyện gốc. 7 video không nói tên truyện.
+File [`lookup-gold.jsonl`](lookup-gold.jsonl): **29 video**, gồm 20 video YouTube (12 video dài, 8 Shorts) và 9 video
+TikTok do chủ dự án dán. Số liệu ở mục "Kết quả" là của 20 video YouTube: 12 video truyện chữ Trung có đáp án, 7 video
+không phải truyện chữ (truyện tranh, manga, truyện Hàn, chuyện đời thường) và 1 video chưa xác định được truyện gốc.
+TikTok đo riêng ở mục "TikTok".
 
-Còn thiếu so với thiết kế:
+Còn lệch so với thiết kế:
 
-- **10 video TikTok.** `robots.txt` của TikTok chặn công cụ của Claude, nên cần người dùng dán link.
+- Chủ dự án dán 10 link TikTok. Một link là bài ảnh, công cụ tải không đọc được nên không vào file mẫu.
 - Tỷ lệ 10 Shorts và 10 video dài: hiện là 8 và 12, vì giữ đủ 13 video E5.
 
 Đáp án do Claude gán từ mô tả, bình luận, phụ đề, kết quả tra trang dịch và đợt thử E5. Chưa có người duyệt lại.
@@ -59,9 +60,26 @@ Bộ mẫu nhỏ: một video đổi kết quả làm tỷ lệ lệch 8 đến 
 10 trên 12 truyện chữ có link ở ít nhất một trong 4 trang radar tra (chưa thấy: 高武进化 và 丧尸美人). Với hai video
 không nói tên, khi đã biết đúng tên Việt thì radar tra ra link ngay, tác giả khớp.
 
+## TikTok
+
+10 link, chạy `add-urls`, `extract`, `ideas`, `match`, `match --use-llm`, `handoff` (sau PR 20). **Radar không nhận ra
+video nào (0/10), cũng không chốt sai video nào.**
+
+| Bước | Kết quả |
+|---|---|
+| Lấy được chữ | 7/10. Hỏng: 1 bài ảnh, 1 video không ra chữ, 1 video OCR quá 900 giây |
+| Rút được ý tưởng | 4/10, cả 4 đều không có tên truyện |
+| Khớp tên | 0/10 |
+| Mô tả video có ghi tên truyện | **8/10**, radar không đọc mô tả TikTok |
+
+Cả 9 video đọc được mô tả đều là review truyện tranh. Một truyện chắc chắn có bản truyện chữ (全球御兽：我能看见进化路线,
+tên ghi ngay trong mô tả) và radar bỏ lỡ. `add-urls` chỉ lưu địa chỉ video, không lấy tiêu đề hay mô tả.
+
+Thời gian: 32 phút cho 10 video, trong đó 15 phút là lần OCR quá giờ.
+
 ## Việc nên làm trước, theo số liệu
 
-1. **Đọc tên truyện trong mô tả và bình luận** cho cả video dài. 3 video truyện chữ trượt có tên ngay trong mô tả
+1. **Đọc tên truyện trong mô tả và bình luận**, cho cả video dài và TikTok. 3 video truyện chữ trượt có tên ngay trong mô tả
    (`Tên:`, `Tên Truyện:`). PR 13 mới làm việc này cho Shorts.
 2. **Mở rộng danh mục.** 5 trên 12 truyện không có trong danh mục khớp tên.
 3. **Tìm theo cốt truyện và tên nhân vật** cho video không nói tên (kho tên nhân vật, lệnh `vnradar characters`).
@@ -87,7 +105,8 @@ không nói tên, khi đã biết đúng tên Việt thì radar tra ra link ngay
 Kênh Shorts gặp khi chọn video mẫu (chưa đếm tỷ lệ): Trùm Sơn Tặc, Đạo Hữu Truyền Kỳ, Tiểu Yến Thi Review,
 Bạch Ngọc Sách Channel, Góc Truyện, Tiên Hiệp Review.
 
-Kênh **TikTok**: chưa có. `robots.txt` của TikTok chặn công cụ của Claude.
+Kênh **TikTok** trong 10 link: `@hhn405` (6 video), `@manhuatruyen.nctt`, `@dn.nghin.truyn`, `@khikysama`. Phần lớn là
+review truyện tranh.
 
 ## Trang dịch ứng viên
 
