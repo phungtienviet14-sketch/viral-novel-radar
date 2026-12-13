@@ -122,9 +122,9 @@ def test_channel_scan_keeps_only_new_videos_of_that_channel():
     pages = {url: [item(1, handle="kenh", views=3), item(2, handle="kenh", age=timedelta(days=90)),
                    item(3, handle="kenhkhac")]}
     browser = Fake(pages)
-    assert scan(st, browser, max_pages=1)["added"] == 1
-    assert browser.opened == [url]
-    assert scan(st, Fake(pages), max_pages=2)["added"] == 0               # đã có trong kho
+    assert scan(st, browser)["added"] == 1
+    assert sorted(browser.opened) == sorted([url, SEARCH])
+    assert scan(st, Fake(pages))["added"] == 0                            # đã có trong kho
 
 
 def test_captcha_pauses_until_a_person_resumes():
@@ -139,14 +139,32 @@ def test_captcha_pauses_until_a_person_resumes():
     assert scan(st, again)["added"] == 1
 
 
-def test_daily_caps_hold_across_runs():
+def test_no_daily_cap_on_pages_or_videos():
     st = Store()
-    only(st)
-    pages = {SEARCH: [item(n) for n in range(1, 10)]}
-    assert scan(st, Fake(pages), max_videos=4)["added"] == 4
-    second = Fake(pages)
-    r = scan(st, second, max_videos=4)
-    assert r["ok"] and r["added"] == 0 and second.opened == []
+    st.set_flag(tiktok.TERMS, "\n".join(f"t{n}" for n in range(12)))
+    st.record("tiktok_pages", 100)                                        # đếm cũ còn trong rate_log: không chặn nữa
+    st.record("tiktok_videos", 100)
+    pages = {tiktok.target_url("search", f"t{n}"): [item(n * 10 + k) for k in range(5)] for n in range(12)}
+    r = scan(st, Fake(pages))
+    assert (r["ok"], r["pages"], r["added"]) == (True, 12, 60)
+    again = Fake(pages)
+    assert scan(st, again)["pages"] == 12 and len(again.opened) == 12
+
+
+def test_resume_reaches_the_pages_the_captcha_cut_off_first():
+    st = Store()
+    st.set_flag(tiktok.TERMS, "a\nb\nc\nd")
+
+    class BlocksSecondPage(Fake):
+        def warning(self):
+            return "TikTok hiện captcha" if len(self.opened) == 2 else None
+
+    first = BlocksSecondPage()
+    assert not scan(st, first)["ok"] and len(first.opened) == 2
+    st.set_flag(tiktok.PAUSED, "")
+    second = Fake()
+    tiktok.run_scan(st, second, rnd=random.Random(1), now=NOW + timedelta(hours=1), sleep=lambda s: None)
+    assert len(second.opened) == 4 and not set(second.opened[:2]) & set(first.opened)
 
 
 def test_emergency_stop_and_missing_login_open_nothing():
@@ -163,7 +181,7 @@ def test_pages_are_spaced_out_at_random():
     st = Store()
     st.set_flag(tiktok.TERMS, "a\nb\nc")
     waits: list = []
-    scan(st, Fake(), max_pages=3, sleep=waits.append)
+    scan(st, Fake(), sleep=waits.append)
     long_waits = [w for w in waits if w >= tiktok.BETWEEN_PAGES[0]]
     assert len(long_waits) == 2 and len(set(long_waits)) == 2
 
@@ -175,6 +193,7 @@ def test_nothing_readable_is_reported_as_broken():
     assert not r["ok"] and "giao diện" in r["note"] and not st.get_flag(tiktok.PAUSED)
 
 
-def test_plan_prefers_channels_not_seen_for_longest():
-    got = tiktok.plan(["t1", "t2"], ["a", "b", "c"], {"a": "2026-12-12", "b": "2026-12-01"}, 2, random.Random(0))
-    assert sorted(got)[0] == ("channel", "c") and len(got) == 2
+def test_plan_covers_everything_oldest_first():
+    scanned = {tiktok.target_url("channel", "a"): "2026-12-12", tiktok.target_url("search", "t1"): "2026-12-01"}
+    got = tiktok.plan(["t1"], ["a", "b"], scanned, random.Random(0))
+    assert got == [("channel", "b"), ("search", "t1"), ("channel", "a")]

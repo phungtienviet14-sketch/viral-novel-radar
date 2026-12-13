@@ -29,9 +29,7 @@ from .base import is_viral
 
 DEFAULT_TERMS = ["review truyện", "truyện audio", "review truyện tiên hiệp", "review truyện ngôn tình",
                  "review truyện xuyên không", "#reviewtruyen", "#truyenaudio"]
-# "Vài chục video mỗi ngày": trần tính theo ngày trong rate_log, chạy lại nhiều lần cũng không vượt.
-MAX_VIDEOS = 40
-MAX_PAGES = 8
+# Không có hạn mức theo ngày (chủ dự án chọn): mỗi lượt mở mọi kênh và từ khóa một lần, chỉ giữ nhịp chậm.
 CHANNEL_DAYS = 30                       # theo dõi kênh: chỉ lấy video đăng trong N ngày
 SETTLE = (5.0, 10.0)                    # giây chờ sau khi mở trang
 SCROLL = (4.0, 9.0)                     # giây giữa hai lần cuộn
@@ -104,14 +102,11 @@ def target_url(kind: str, value: str) -> str:
     return f"https://www.tiktok.com/search/video?q={quote(value, safe='')}"
 
 
-def plan(search: list[str], follow: list[str], scanned: dict, pages: int, rnd: random.Random) -> list[tuple[str, str]]:
-    """Chọn trang cho một lượt: kênh lâu chưa xem đi trước, chia khoảng một nửa cho tìm kiếm, rồi xáo thứ tự."""
-    n_channel = min(len(follow), max((pages + 1) // 2, pages - len(search)))
-    order = sorted(follow, key=lambda c: (scanned.get(c, ""), rnd.random()))
-    out = [("channel", c) for c in order[:n_channel]]
-    out += [("search", t) for t in rnd.sample(search, min(len(search), max(0, pages - len(out))))]
-    rnd.shuffle(out)
-    return out
+def plan(search: list[str], follow: list[str], scanned: dict, rnd: random.Random) -> list[tuple[str, str]]:
+    """Mọi kênh và từ khóa, mỗi trang một lần. Trang lâu chưa mở đi trước (ngang nhau thì ngẫu nhiên), nên lượt bị
+    dừng giữa chừng thì lượt sau vào phần còn lại trước."""
+    out = [("channel", c) for c in follow] + [("search", t) for t in search]
+    return sorted(out, key=lambda p: (scanned.get(target_url(*p), ""), rnd.random()))
 
 
 # ---------- đọc dữ liệu trang ----------
@@ -215,9 +210,9 @@ def _check(browser: Browser) -> None:
         raise Blocked(reason)
 
 
-def run_scan(store: Store, browser: Browser, skipped: list | None = None, max_videos: int = MAX_VIDEOS,
-             max_pages: int = MAX_PAGES, min_vph: float = 100, rnd: random.Random | None = None,
-             sleep: Callable[[float], None] = time.sleep, now: datetime | None = None) -> dict:
+def run_scan(store: Store, browser: Browser, skipped: list | None = None, min_vph: float = 100,
+             rnd: random.Random | None = None, sleep: Callable[[float], None] = time.sleep,
+             now: datetime | None = None) -> dict:
     """Một lượt quét. Trả báo cáo {at, ok, pages, read, added, skipped, note} và lưu lại cho trang quản lý."""
     rnd = rnd or random.Random()
     at = now or utcnow()
@@ -234,22 +229,20 @@ def run_scan(store: Store, browser: Browser, skipped: list | None = None, max_vi
         return done("đang dừng khẩn cấp")
     if reason := store.get_flag(PAUSED):
         return done(f"đang tạm dừng vì: {reason}. Mở TikTok kiểm tra, ổn thì chạy `vnradar tiktok-resume`")
-    pages_left = max_pages - store.used_today(("tiktok_pages",))
-    videos_left = max_videos - store.used_today(("tiktok_videos",))
-    if pages_left <= 0 or videos_left <= 0:
-        return done("đã đủ hạn mức hôm nay", ok=True)
     if not browser.logged_in():
         return done("chưa đăng nhập TikTok: chạy `vnradar tiktok-login`, đăng nhập rồi đóng cửa sổ")
 
     scanned = json.loads(store.get_flag(SCANNED) or "{}")
     seen: set[str] = set()
-    for i, (kind, value) in enumerate(plan(terms(store), channels(store), scanned, pages_left, rnd)):
+    for i, (kind, value) in enumerate(plan(terms(store), channels(store), scanned, rnd)):
         if i:
             sleep(rnd.uniform(*BETWEEN_PAGES))
-        store.record("tiktok_pages")
+        url = target_url(kind, value)
+        scanned[url] = at.isoformat(timespec="seconds")   # ghi trước khi mở: trang hay bị chặn không chắn đầu hàng
+        store.set_flag(SCANNED, json.dumps(scanned))
         report["pages"] += 1
         try:
-            browser.open(target_url(kind, value))
+            browser.open(url)
             sleep(rnd.uniform(*SETTLE))
             _check(browser)
             for _ in range(rnd.randint(1, 3)):
@@ -266,8 +259,6 @@ def run_scan(store: Store, browser: Browser, skipped: list | None = None, max_vi
 
         if kind == "channel":
             found = [v for v in found if v.channel.lower() == value]
-            scanned[value] = at.isoformat(timespec="seconds")
-            store.set_flag(SCANNED, json.dumps(scanned))
 
             def keep(v: Video) -> bool:
                 return v.published_at is not None and (at - v.published_at).days < CHANNEL_DAYS
@@ -276,14 +267,9 @@ def run_scan(store: Store, browser: Browser, skipped: list | None = None, max_vi
                 return is_viral(v, min_vph, now=at)
         report["read"] += len(found)
         added: list[Video] = []
-        step_discover(store, _Page(found, store, keep), value, videos_left, only_viral=False, skipped=skipped,
+        step_discover(store, _Page(found, store, keep), value, len(found), only_viral=False, skipped=skipped,
                       added=added, seen=seen)
-        if added:
-            store.record("tiktok_videos", len(added))
         report["added"] += len(added)
-        videos_left -= len(added)
-        if videos_left <= 0:
-            break
     if report["pages"] and not report["read"]:
         return done("không đọc được video nào: có thể TikTok đã đổi giao diện")
     return done(ok=True)
