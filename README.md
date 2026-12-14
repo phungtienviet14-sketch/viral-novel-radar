@@ -2,6 +2,8 @@
 
 Tìm video viral review truyện chữ → lấy phụ đề → rút **ý tưởng** (tên truyện, thể loại, tóm tắt) → tìm truyện gốc tiếng Trung → đề xuất sang `truyen-dich-viet` → soạn bình luận/trả lời/kịch bản video **riêng** (luôn qua duyệt tay).
 
+**Bàn giao và trạng thái:** [docs/BAN-GIAO.md](docs/BAN-GIAO.md). Số đo cuối và đánh giá: [docs/DO-CUOI-TIM-TRUYEN-QUA-VIDEO.md](docs/DO-CUOI-TIM-TRUYEN-QUA-VIDEO.md).
+
 Thiết kế: [docs/PLAN.md](docs/PLAN.md). Thiết kế tổng thể 3 hệ thống nằm ở dự án (thư mục `thiet-ke/`).
 
 ## Nguyên tắc
