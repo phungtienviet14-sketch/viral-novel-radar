@@ -34,6 +34,7 @@ CHANNEL_DAYS = 30                       # theo dõi kênh: chỉ lấy video đ�
 SETTLE = (5.0, 10.0)                    # giây chờ sau khi mở trang
 SCROLL = (4.0, 9.0)                     # giây giữa hai lần cuộn
 BETWEEN_PAGES = (30.0, 90.0)            # giây giữa hai trang
+EMPTY_IN_ROW = 2                        # số trang rỗng liền nhau thì coi là bị chặn mà không nhận ra
 
 # khóa trong account_state
 CHANNELS, TERMS, PAUSED, LAST, SCANNED = ("tiktok_channels", "tiktok_terms", "tiktok_paused", "tiktok_last",
@@ -234,6 +235,7 @@ def run_scan(store: Store, browser: Browser, skipped: list | None = None, min_vp
 
     scanned = json.loads(store.get_flag(SCANNED) or "{}")
     seen: set[str] = set()
+    empty = 0
     for i, (kind, value) in enumerate(plan(terms(store), channels(store), scanned, rnd)):
         if i:
             sleep(rnd.uniform(*BETWEEN_PAGES))
@@ -256,6 +258,13 @@ def run_scan(store: Store, browser: Browser, skipped: list | None = None, min_vp
         except Exception as e:                       # trình duyệt bị đóng, mạng rớt...: thôi lượt này, không tạm dừng
             first = str(e).splitlines()[0][:200] if str(e) else ""
             return done(f"lỗi trình duyệt: {type(e).__name__}: {first}")
+
+        # Captcha kiểu lạ không khớp bộ chọn thì trang chỉ trống trơn: đừng đi tiếp, dừng như gặp captcha.
+        empty = 0 if found else empty + 1
+        if empty >= EMPTY_IN_ROW:
+            reason = f"{empty} trang liền không đọc được video nào (captcha không nhận ra được, hoặc TikTok đổi giao diện)"
+            store.set_flag(PAUSED, reason)
+            return done(f"DỪNG: {reason}")
 
         if kind == "channel":
             found = [v for v in found if v.channel.lower() == value]

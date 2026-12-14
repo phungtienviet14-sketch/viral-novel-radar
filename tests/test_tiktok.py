@@ -44,6 +44,12 @@ class Fake:
         return tiktok.videos_from(self.pages.get(self.url, []))
 
 
+class Full(Fake):
+    """Trang nào cũng đọc được một video."""
+    def videos(self):
+        return tiktok.videos_from([item(len(self.opened))])
+
+
 def scan(st, browser, **kw):
     kw.setdefault("sleep", lambda s: None)
     return tiktok.run_scan(st, browser, rnd=random.Random(1), now=NOW, **kw)
@@ -155,14 +161,14 @@ def test_resume_reaches_the_pages_the_captcha_cut_off_first():
     st = Store()
     st.set_flag(tiktok.TERMS, "a\nb\nc\nd")
 
-    class BlocksSecondPage(Fake):
+    class BlocksSecondPage(Full):
         def warning(self):
             return "TikTok hiện captcha" if len(self.opened) == 2 else None
 
     first = BlocksSecondPage()
     assert not scan(st, first)["ok"] and len(first.opened) == 2
     st.set_flag(tiktok.PAUSED, "")
-    second = Fake()
+    second = Full()
     tiktok.run_scan(st, second, rnd=random.Random(1), now=NOW + timedelta(hours=1), sleep=lambda s: None)
     assert len(second.opened) == 4 and not set(second.opened[:2]) & set(first.opened)
 
@@ -181,7 +187,7 @@ def test_pages_are_spaced_out_at_random():
     st = Store()
     st.set_flag(tiktok.TERMS, "a\nb\nc")
     waits: list = []
-    scan(st, Fake(), sleep=waits.append)
+    scan(st, Full(), sleep=waits.append)
     long_waits = [w for w in waits if w >= tiktok.BETWEEN_PAGES[0]]
     assert len(long_waits) == 2 and len(set(long_waits)) == 2
 
@@ -197,3 +203,13 @@ def test_plan_covers_everything_oldest_first():
     scanned = {tiktok.target_url("channel", "a"): "2026-12-12", tiktok.target_url("search", "t1"): "2026-12-01"}
     got = tiktok.plan(["t1"], ["a", "b"], scanned, random.Random(0))
     assert got == [("channel", "b"), ("search", "t1"), ("channel", "a")]
+
+
+def test_blank_pages_in_a_row_pause_even_without_a_visible_captcha():
+    st = Store()
+    st.set_flag(tiktok.TERMS, "a\nb\nc\nd")
+    browser = Fake()
+    r = scan(st, browser)
+    assert not r["ok"] and len(browser.opened) == tiktok.EMPTY_IN_ROW and st.get_flag(tiktok.PAUSED)
+    again = Fake()
+    assert not scan(st, again)["ok"] and again.opened == []

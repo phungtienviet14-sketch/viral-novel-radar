@@ -55,7 +55,7 @@ TikTok không có API công khai để tìm video của người khác (Research
 
 Kênh theo dõi và từ khóa sửa ở trang quản lý, mục TikTok (hoặc `vnradar tiktok-channels @ten`). Video lấy được vào `vnr.db` cùng hàng đợi với YouTube và qua cùng bộ lọc thể loại, sau đó `extract`, `ideas`, `match`, `export-solutions` xử lý như thường.
 
-Giới hạn cố định: chỉ mở trang tìm kiếm, hashtag, trang kênh và cuộn; mỗi lượt mở mọi kênh và từ khóa một lần, không có hạn mức theo ngày; nghỉ ngẫu nhiên 30 đến 90 giây giữa hai trang; kênh theo dõi chỉ lấy video đăng trong 30 ngày, video tìm được phải đạt 100 lượt xem mỗi giờ. Gặp captcha, cảnh báo, mã 403/429 hoặc bị đưa về trang đăng nhập thì dừng và đứng yên tới khi bạn bấm "Cho quét lại" (hoặc `vnradar tiktok-resume`).
+Giới hạn cố định: chỉ mở trang tìm kiếm, hashtag, trang kênh và cuộn; mỗi lượt mở mọi kênh và từ khóa một lần, không có hạn mức theo ngày; nghỉ ngẫu nhiên 30 đến 90 giây giữa hai trang; kênh theo dõi chỉ lấy video đăng trong 30 ngày, video tìm được phải đạt 100 lượt xem mỗi giờ. Gặp captcha, cảnh báo, mã 403/429 hoặc bị đưa về trang đăng nhập, hoặc 2 trang liền không đọc được video nào, thì dừng và đứng yên tới khi bạn bấm "Cho quét lại" (hoặc `vnradar tiktok-resume`).
 
 Rủi ro, cần biết trước:
 
