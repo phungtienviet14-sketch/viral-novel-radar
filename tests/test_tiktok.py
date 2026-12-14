@@ -213,3 +213,35 @@ def test_blank_pages_in_a_row_pause_even_without_a_visible_captcha():
     assert not r["ok"] and len(browser.opened) == tiktok.EMPTY_IN_ROW and st.get_flag(tiktok.PAUSED)
     again = Fake()
     assert not scan(st, again)["ok"] and again.opened == []
+
+
+class Captcha(Full):
+    """Hiện captcha trong `shown` lần xem đầu, như khi người dùng đang giải."""
+    def __init__(self, shown):
+        super().__init__()
+        self.shown = shown
+
+    def warning(self):
+        self.shown -= 1
+        return "TikTok hiện captcha" if self.shown >= 0 else None
+
+
+def test_waits_for_a_person_to_solve_the_captcha_then_reloads_the_page():
+    st = Store()
+    only(st)
+    said: list = []
+    browser = Captcha(shown=3)
+    r = scan(st, browser, wait_captcha=60, say=said.append)
+    assert r["ok"] and r["added"] == 1 and browser.opened == [SEARCH, SEARCH]
+    assert len(said) == 1 and not st.get_flag(tiktok.PAUSED)
+
+
+def test_unsolved_captcha_and_account_warnings_still_stop():
+    st = Store()
+    only(st)
+    assert not scan(st, Captcha(shown=10**6), wait_captcha=20, say=lambda m: None)["ok"]
+    assert st.get_flag(tiktok.PAUSED)
+    st.set_flag(tiktok.PAUSED, "")
+    said: list = []
+    scan(st, Full(warning="TikTok trả mã 429"), wait_captcha=60, say=said.append)
+    assert not said and "429" in st.get_flag(tiktok.PAUSED)

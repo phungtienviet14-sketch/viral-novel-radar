@@ -35,6 +35,8 @@ SETTLE = (5.0, 10.0)                    # giây chờ sau khi mở trang
 SCROLL = (4.0, 9.0)                     # giây giữa hai lần cuộn
 BETWEEN_PAGES = (30.0, 90.0)            # giây giữa hai trang
 EMPTY_IN_ROW = 2                        # số trang rỗng liền nhau thì coi là bị chặn mà không nhận ra
+WAIT_STEP = 5                           # giây giữa hai lần xem người dùng giải captcha xong chưa
+WAIT_CAPTCHA = 600                      # `tiktok-scan --wait-captcha` chờ tối đa ngần này giây
 
 # khóa trong account_state
 CHANNELS, TERMS, PAUSED, LAST, SCANNED = ("tiktok_channels", "tiktok_terms", "tiktok_paused", "tiktok_last",
@@ -206,14 +208,28 @@ class _Page:
         return [v for v in self.found if self.store.get(v.key) is None and self.keep(v)][:limit]
 
 
-def _check(browser: Browser) -> None:
-    if reason := browser.warning():
-        raise Blocked(reason)
+def _check(browser: Browser, wait: float = 0, sleep: Callable[[float], None] = time.sleep,
+           say: Callable[[str], None] = print) -> bool:
+    """Gặp cảnh báo thì ném Blocked. Riêng captcha, khi có người ngồi máy (`wait` > 0 giây) thì để yên cửa sổ cho
+    họ tự giải rồi đi tiếp; radar không đụng vào captcha. Trả True nếu vừa phải chờ."""
+    reason = browser.warning()
+    if not reason:
+        return False
+    if wait and "captcha" in reason:
+        say(f"{reason}. Hãy giải trong cửa sổ Edge đang mở, tôi chờ tối đa {int(wait // 60)} phút.")
+        for _ in range(int(wait // WAIT_STEP)):
+            sleep(WAIT_STEP)
+            reason = browser.warning()
+            if not reason:
+                return True
+            if "captcha" not in reason:
+                break
+    raise Blocked(reason)
 
 
 def run_scan(store: Store, browser: Browser, skipped: list | None = None, min_vph: float = 100,
              rnd: random.Random | None = None, sleep: Callable[[float], None] = time.sleep,
-             now: datetime | None = None) -> dict:
+             now: datetime | None = None, wait_captcha: float = 0, say: Callable[[str], None] = print) -> dict:
     """Một lượt quét. Trả báo cáo {at, ok, pages, read, added, skipped, note} và lưu lại cho trang quản lý."""
     rnd = rnd or random.Random()
     at = now or utcnow()
@@ -246,11 +262,14 @@ def run_scan(store: Store, browser: Browser, skipped: list | None = None, min_vp
         try:
             browser.open(url)
             sleep(rnd.uniform(*SETTLE))
-            _check(browser)
+            if _check(browser, wait_captcha, sleep, say):
+                browser.open(url)                    # giải xong thì tải lại trang để lấy đủ video
+                sleep(rnd.uniform(*SETTLE))
+                _check(browser, wait_captcha, sleep, say)
             for _ in range(rnd.randint(1, 3)):
                 browser.scroll()
                 sleep(rnd.uniform(*SCROLL))
-                _check(browser)
+                _check(browser, wait_captcha, sleep, say)
             found = browser.videos()
         except Blocked as e:
             store.set_flag(PAUSED, str(e))
