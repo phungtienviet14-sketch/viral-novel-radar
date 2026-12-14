@@ -195,14 +195,17 @@ def tiktok_login():
 
 
 @app.command("tiktok-scan")
-def tiktok_scan(min_vph: float = typer.Option(100, help="Ngưỡng viral của video tìm được: view mỗi giờ.")):
+def tiktok_scan(min_vph: float = typer.Option(100, help="Ngưỡng viral của video tìm được: view mỗi giờ."),
+                wait_captcha: bool = typer.Option(False, "--wait-captcha",
+                                                  help="Bạn đang ngồi máy: gặp captcha thì đứng chờ bạn giải rồi quét tiếp.")):
     """Đọc trang tìm kiếm, hashtag và kênh TikTok bằng Edge trên máy này (chỉ đọc, chậm, dừng khi gặp captcha).
     Trái điều khoản của TikTok: tài khoản có thể bị hạn chế."""
     s, st = _ctx()
     skipped: list = []
     try:
         with tiktok.EdgeBrowser(_tiktok_profile(s)) as browser:
-            r = tiktok.run_scan(st, browser, skipped=skipped, min_vph=min_vph)
+            r = tiktok.run_scan(st, browser, skipped=skipped, min_vph=min_vph, say=typer.echo,
+                                wait_captcha=tiktok.WAIT_CAPTCHA if wait_captcha else 0)
     except ImportError:
         raise typer.BadParameter('thiếu Playwright: pip install -e ".[tiktok]"')
     except Exception as e:

@@ -51,6 +51,7 @@ TikTok không có API công khai để tìm video của người khác (Research
 .venv\Scripts\pip install -e ".[tiktok]"     # thêm Playwright, không tải trình duyệt
 .venv\Scripts\vnradar tiktok-login           # tự đăng nhập trong cửa sổ mở ra, rồi đóng cửa sổ
 .venv\Scripts\vnradar tiktok-scan            # một lượt quét
+.venv\Scripts\vnradar tiktok-scan --wait-captcha   # ngồi máy: gặp captcha thì chờ bạn giải rồi quét tiếp
 ```
 
 Kênh theo dõi và từ khóa sửa ở trang quản lý, mục TikTok (hoặc `vnradar tiktok-channels @ten`). Video lấy được vào `vnr.db` cùng hàng đợi với YouTube và qua cùng bộ lọc thể loại, sau đó `extract`, `ideas`, `match`, `export-solutions` xử lý như thường.
